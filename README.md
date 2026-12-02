@@ -63,7 +63,7 @@ Before you place a dedicated phone in the compartment, complete the one-time set
 ## What you need
 
 - A compatible Yamaha motorcycle or scooter from the [Compatible bikes](#compatible-bikes) list.
-- An Android phone with Android 10 or later, Wi-Fi, and Bluetooth. This phone stays on the bike, either in the phone compartment or in a mount. Power it from the bike's USB socket.
+- An Android phone with Android 10 or later, Wi-Fi, and Bluetooth. This phone stays on the bike, either in the phone compartment or in a mount. Power it from the bike's USB socket. **Garmin Motorize must not be installed** on this phone. TracerPlay uses the dash's Motorize slot for its SmartDeviceLink session. If you keep Garmin Motorize installed, both apps compete for the dash link.
 - An iPhone with wireless CarPlay, paired with the Android phone over Bluetooth.
 
 ## Install
@@ -183,6 +183,10 @@ Audio stays between your iPhone and your helmet headset. TracerPlay configures C
 ### Can I leave the Android phone locked inside a pocket or compartment?
 
 Yes. Complete the setup permissions first, including **Location: Allow all the time**, **Display over other apps**, **Battery: Unrestricted**, and **Auto launch** on devices that require it. While connected, TracerPlay holds a dimmed wake lock with the lock screen active so pocket fabric or bumps cannot trigger taps.
+
+### Can I keep Garmin Motorize installed on the Android phone?
+
+No. Uninstall Garmin Motorize from the Android phone that runs TracerPlay. TracerPlay registers its SmartDeviceLink session in the dash's Motorize slot. If both apps stay on the phone, they compete for the same dash session and USB accessory or Wi-Fi connection.
 
 ### What is the difference between a power-only compartment USB port and a data-capable dash USB port?
 
