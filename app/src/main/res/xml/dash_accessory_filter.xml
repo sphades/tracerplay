@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The USB accessory identities the Yamaha CCU / SDL Core announce. No version: any version matches. -->
+<resources>
+    <usb-accessory manufacturer="Communication Control Unit" model="Core" />
+    <usb-accessory manufacturer="Yamaha-LinkBox" model="Core" />
+    <usb-accessory manufacturer="SDL" model="Core" />
+</resources>

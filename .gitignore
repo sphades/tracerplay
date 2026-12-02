@@ -1,0 +1,15 @@
+build/
+.gradle/
+local.properties
+.idea/
+*.iml
+.cxx/
+.kotlin/
+__pycache__/
+verify-runs/
+# Personal and device-specific: dev notes, the verify skill (tied to one phone), keys
+.claude/
+PLAN.md
+*.jks
+*.keystore
+.env

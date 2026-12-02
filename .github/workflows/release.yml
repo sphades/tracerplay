@@ -1,0 +1,78 @@
+# Push a tag like v2.1.0 to publish a signed APK as a GitHub Release.
+#
+# Repository secrets:
+#   TRACERPLAY_KEYSTORE_B64        base64 of the release keystore (.jks)       required
+#   TRACERPLAY_KEYSTORE_PASSWORD   its store password                         required
+#   TRACERPLAY_KEY_ALIAS           the key alias                              required
+#   TRACERPLAY_KEY_PASSWORD        the key password                           required
+#   CARPLAY_AUTH_ASSETS_B64        base64 of a tar.gz holding offline-mfi/    optional
+#
+# Without CARPLAY_AUTH_ASSETS_B64 the APK has no CarPlay accessory identity: it builds and installs,
+# but the iPhone will not accept CarPlay from it. See the README's "Building" section.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build (for example 2.1.0)
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          v="${{ github.event.inputs.version }}"; [ -n "$v" ] || v="${GITHUB_REF_NAME#v}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key and CarPlay identity from secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.TRACERPLAY_KEYSTORE_B64 }}
+          AUTH_B64: ${{ secrets.CARPLAY_AUTH_ASSETS_B64 }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "TRACERPLAY_KEYSTORE_B64 is not set"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "TRACERPLAY_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          if [ -n "$AUTH_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/auth" && echo "$AUTH_B64" | base64 -d | tar -xz -C "$RUNNER_TEMP/auth"
+            echo "DIPLAY_AUTH_ASSETS_DIR=$RUNNER_TEMP/auth" >> "$GITHUB_ENV"
+            echo "CarPlay identity: included"
+          else
+            echo "::warning::CARPLAY_AUTH_ASSETS_B64 is not set: this APK cannot start CarPlay"
+          fi
+      - name: Tests and signed release APK
+        env:
+          TRACERPLAY_VERSION: ${{ steps.v.outputs.version }}
+          TRACERPLAY_KEYSTORE_PASSWORD: ${{ secrets.TRACERPLAY_KEYSTORE_PASSWORD }}
+          TRACERPLAY_KEY_ALIAS: ${{ secrets.TRACERPLAY_KEY_ALIAS }}
+          TRACERPLAY_KEY_PASSWORD: ${{ secrets.TRACERPLAY_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "TracerPlay-${{ steps.v.outputs.version }}.apk"
+          sha256sum TracerPlay-*.apk > SHA256SUMS
+      - name: Remove secrets from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/auth"
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: TracerPlay ${{ steps.v.outputs.version }}
+          generate_release_notes: true
+          files: |
+            TracerPlay-${{ steps.v.outputs.version }}.apk
+            SHA256SUMS
