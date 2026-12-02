@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import com.tracerplay.MainActivity
+import com.tracerplay.R
 
 /**
  * The foreground service that keeps the ride alive: owns the [RideController] and the runtime
@@ -86,7 +87,7 @@ class RideService : Service() {
         val n: Notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("TracerPlay")
             .setContentText(status.detail.ifBlank { describe(status.phase) })
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setSmallIcon(R.drawable.ic_stat_tracerplay)
             .setContentIntent(open)
             .setOngoing(true)
             .build()

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+    <defs>
+        <radialGradient id="cockpit-bg" cx="50%" cy="50%" r="72%" fx="50%" fy="50%">
+            <stop offset="0%" stop-color="#1B232E" />
+            <stop offset="100%" stop-color="#12161C" />
+        </radialGradient>
+    </defs>
+    <rect
+        x="0.5"
+        y="0.5"
+        width="127"
+        height="127"
+        rx="28"
+        fill="url(#cockpit-bg)"
+        stroke="rgba(255,255,255,0.08)"
+        stroke-width="1" />
+    <path
+        d="M34.07,93.93 A42.33,42.33 0 1,1 93.93,93.93"
+        stroke="#3DDCB4"
+        stroke-width="9.7"
+        stroke-linecap="round"
+        fill="none" />
+    <path
+        d="M53.77,49.18 Q53.77,44.6 57.74,46.89 L83.31,61.71 Q87.28,64 83.31,66.29 L57.74,81.11 Q53.77,83.4 53.77,78.82 Z"
+        fill="#F8FAFC" />
+</svg>

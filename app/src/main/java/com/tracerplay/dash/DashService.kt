@@ -19,6 +19,7 @@ import com.tracerplay.sdl.DashEvent
 import com.tracerplay.sdl.SdlSession
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import com.tracerplay.R
 import com.tracerplay.bike.Bike
 import com.tracerplay.bike.BikeSettings
 import com.tracerplay.usb.UsbAttachActivity
@@ -63,7 +64,7 @@ class DashService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Dash link", NotificationManager.IMPORTANCE_LOW))
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("TracerPlay: dash link").build()
+            .setSmallIcon(R.drawable.ic_stat_tracerplay).setContentTitle("TracerPlay: dash link").build()
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
 
         if (intent?.action == ACTION_STOP) {
