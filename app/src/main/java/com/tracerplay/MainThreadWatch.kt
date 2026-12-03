@@ -26,17 +26,43 @@ object MainThreadWatch {
     private const val PING_MILLIS = 500L
     private const val STUCK_MILLIS = 2_000L
 
-    @Volatile private var lastAnswer = SystemClock.uptimeMillis()
+    @Volatile private var lastAnswer = 0L
     @Volatile private var frameRanSince: Int? = null
     private var suspect: Int? = null
     private var started = false
+    private var thread: Thread? = null
+
+    internal var watcherFactory: () -> Thread = ::startDefaultWatcher
+
+    @Synchronized fun acquire(tag: String) {
+        if (started) return
+        started = true
+        thread = watcherFactory()
+    }
+
+    @Synchronized fun release(tag: String) {}
+
+    @Synchronized fun isActive(): Boolean = started
+
+    @Synchronized fun activeTags(): Set<String> = emptySet()
+
+    @Synchronized internal fun resetForTest() {
+        thread?.interrupt()
+        thread = null
+        started = false
+        watcherFactory = ::startDefaultWatcher
+    }
 
     @Synchronized fun start() {
         if (started) return
         started = true
+        thread = startDefaultWatcher()
+    }
+
+    private fun startDefaultWatcher(): Thread {
         val main = Handler(Looper.getMainLooper())
         val ping = Runnable { lastAnswer = SystemClock.uptimeMillis() }
-        Thread({
+        return Thread({
             var reported = false
             while (true) {
                 main.post(ping)

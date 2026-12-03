@@ -104,6 +104,14 @@ object JoinPolicy {
     fun retryDelayMillis(failedRounds: Int): Long =
         (RETRY_JOIN_MILLIS shl (failedRounds - 1).coerceIn(0, 3)).coerceAtMost(MAX_RETRY_JOIN_MILLIS)
 
+    /** Wait before checking again for a non-asking [move]. */
+    fun waitMillis(move: Move, hurrying: Boolean, externalPower: Boolean): Long = when (move) {
+        Move.WaitScreenOff -> 3_000L
+        is Move.WaitForManualJoin -> 5_000L
+        Move.WaitOutOfRange -> 3_000L
+        is Move.Ask, is Move.AskRemembered -> 0L
+    }
+
     /**
      * Where the dash may be, in the order to try: the address set by hand, the one that worked last
      * time, the network's gateway, its DHCP server, then the Yamaha's fixed 192.168.0.1.

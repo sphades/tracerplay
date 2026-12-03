@@ -92,4 +92,19 @@ class JoinPolicyTest {
         assertNull(JoinPolicy.remembered("LB#1|", false)); assertNull(JoinPolicy.remembered("", false))
         assertEquals(JoinWay("LB#1", true, "aa"), JoinPolicy.remembered("LB#1|aa", true))
     }
+
+    // idle backoff
+    @Test fun screenOffWaitBacksOffWhenUnpluggedOrPastHurry() {
+        assertEquals(60_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitScreenOff, hurrying = false, externalPower = false))
+        assertEquals(60_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitScreenOff, hurrying = true, externalPower = false))
+        assertEquals(3_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitScreenOff, hurrying = true, externalPower = true))
+        assertEquals(30_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitScreenOff, hurrying = false, externalPower = true))
+    }
+
+    @Test fun manualJoinAndOutOfRangeBackOffAfterHurryWindow() {
+        assertEquals(5_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitForManualJoin(false), hurrying = true, externalPower = false))
+        assertEquals(30_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitForManualJoin(false), hurrying = false, externalPower = false))
+        assertEquals(3_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitOutOfRange, hurrying = true, externalPower = false))
+        assertEquals(30_000L, JoinPolicy.waitMillis(JoinPolicy.Move.WaitOutOfRange, hurrying = false, externalPower = false))
+    }
 }

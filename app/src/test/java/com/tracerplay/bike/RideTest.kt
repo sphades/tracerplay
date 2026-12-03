@@ -378,4 +378,21 @@ class RideTest {
         assertFalse(d.did(RideEffect.StopCarPlay)); assertFalse(d.did(RideEffect.DashStop))
         assertEquals(Phase.Streaming, d.phase)
     }
+
+    // ---- screen on while joining ----
+
+    @Test fun screenOnWhileJoiningRetriesWifiNow() {
+        val d = Drive().send(RideEvent.Boot); d.clear()
+        d.send(RideEvent.ScreenOn)
+        assertTrue(d.did(RideEffect.RetryWifiNow))
+    }
+
+    @Test fun screenOnWhenOffOrStreamingDoesNothing() {
+        val off = Drive(Ride.initial(autoStart = false, riderStopped = true)).send(RideEvent.ScreenOn)
+        assertTrue(off.fx.isEmpty())
+
+        val streaming = Drive().rideUp(); streaming.clear()
+        streaming.send(RideEvent.ScreenOn)
+        assertTrue(streaming.fx.isEmpty())
+    }
 }

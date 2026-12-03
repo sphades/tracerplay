@@ -74,6 +74,8 @@ sealed interface RideEvent {
     data object PowerOut : RideEvent
     /** The screen turned off. */
     data object ScreenOff : RideEvent
+    /** The screen turned on or unlocked. */
+    data object ScreenOn : RideEvent
 
     /** The phone is on the bike's Wi-Fi [net] (joined by itself, by suggestion, or by request). */
     data class WifiFound(val net: NetRef) : RideEvent
@@ -152,6 +154,7 @@ object Ride {
                 RideEvent.PowerIn -> powerIn()
                 RideEvent.PowerOut -> powerOut()
                 RideEvent.ScreenOff -> if (s.dashUp) fx += RideEffect.WakeScreen
+                RideEvent.ScreenOn -> Unit
                 is RideEvent.WifiFound -> wifiFound(e.net)
                 is RideEvent.WifiLost -> when {
                     e.net != s.network -> Unit
