@@ -68,6 +68,18 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     private var waitingForAndroid = false
     private var waitingQuietly = false
     private var scanWarned = false
+    private val retryJoin = Runnable { join() }
+    private val retryWay = Runnable { requestWay() }
+
+    private fun cancelRetries() {
+        handler.removeCallbacks(retryJoin)
+        handler.removeCallbacks(retryWay)
+    }
+
+    private fun scheduleJoin(delayMs: Long) {
+        cancelRetries()
+        handler.postDelayed(retryJoin, delayMs)
+    }
 
     /**
      * Until this uptime the bike is likely just switching on (the ride started, power came on, or the bike's
@@ -96,7 +108,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         dialer?.interrupt()
         dialer = null
         network = null
-        handler.removeCallbacksAndMessages(null)
+        cancelRetries()
     }
 
     /** The bike's network this link was on is gone: Android no longer has it. Read it before tearing anything down. */
@@ -114,7 +126,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         if (!running || network != null || asking) return
         Log.i(TAG, "wifi: power came on -- trying the bike's network now")
         backoff.reset()
-        handler.removeCallbacksAndMessages(null)
+        cancelRetries()
         join()
     }
 
@@ -178,14 +190,14 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 if (!waitingForAndroid) Log.i(TAG, "wifi: screen off -- waiting for the bike's power or Android to join the bike's network by itself")
                 waitingForAndroid = true
                 listener.onProblem("Waiting for the phone to join the bike's Wi-Fi")
-                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
+                scheduleJoin(JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.WaitForManualJoin -> {
                 waitingForAndroid = false
                 listener.onProblem(if (move.needsPassword) "Join the bike's Wi-Fi (LB#...) in Android settings, or save its password"
                     else "Join the bike's Wi-Fi (LB#...) in Android settings")
                 Log.i(TAG, "wifi: waiting for the phone to join the bike's network")
-                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
+                scheduleJoin(JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.AskRemembered -> {
                 waitingForAndroid = false
@@ -199,7 +211,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 waitingQuietly = true
                 backoff.reset()
                 listener.onProblem("Waiting for the bike's Wi-Fi (switch the bike on)")
-                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
+                scheduleJoin(JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.Ask -> {
                 waitingForAndroid = false
@@ -264,7 +276,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
             }
             Log.e(TAG, "wifi: the bike's network was not joined by any of ${ways.size} way(s) -- wrong password, declined, or not in range; trying again in ${wait / 1000} s")
             listener.onProblem("Couldn't join the bike's Wi-Fi: check the password and that the bike is on")
-            handler.postDelayed({ join() }, wait)
+            scheduleJoin(wait)
             return
         }
         val way = ways[wayIndex]
@@ -309,7 +321,8 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         } catch (t: Throwable) {
             Log.e(TAG, "wifi: Android refused the network request", t)
             wayIndex++
-            handler.postDelayed({ requestWay() }, 1000)
+            handler.removeCallbacks(retryWay)
+            handler.postDelayed(retryWay, 1000)
         }
     }
 
@@ -363,7 +376,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         dialer?.interrupt()
         dialer = null
         if (gone != null) listener.onLost(gone)
-        if (running) handler.postDelayed({ join() }, REJOIN_MILLIS)
+        if (running) scheduleJoin(REJOIN_MILLIS)
     }
 
     private fun onNetwork(net: Network) {
@@ -398,7 +411,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         if (!running || network != null || asking) return
         if (!isBikeNetwork(net, caps)) return
         releaseRequest()
-        handler.removeCallbacksAndMessages(null)
+        cancelRetries()
         Log.i(TAG, "wifi: noticed the bike's network (${ssidOf(net, caps) ?: "name hidden"}) -- using it")
         onNetwork(net)
     }
