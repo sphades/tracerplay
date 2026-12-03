@@ -28,7 +28,7 @@ object CarPlay {
         CarPlayHostIntegration.onHostState = { state ->
             when (state) {
                 CarPlayHostIntegration.HostState.FirstFrame -> { live = true; Log.i(TAG, "CarPlay: picture is up") }
-                CarPlayHostIntegration.HostState.Closed -> { live = false; startedAt = 0L }
+                CarPlayHostIntegration.HostState.Closed -> { live = false; startedAt = 0L; MainThreadWatch.release("carplay") }
                 // DiPlay is reconnecting by itself: give it the same time a fresh start gets.
                 is CarPlayHostIntegration.HostState.Retrying -> { if (live) startedAt = android.os.SystemClock.uptimeMillis(); live = false }
                 is CarPlayHostIntegration.HostState.RetriesStopped -> live = false
@@ -45,6 +45,7 @@ object CarPlay {
      * phone's own Wi-Fi stays on the bike's network for the dash).
      */
     fun start(context: Context) {
+        MainThreadWatch.acquire("carplay")
         live = false
         startedAt = android.os.SystemClock.uptimeMillis()
         // Audio stays on the iPhone (the rider's helmet headset pairs with it): CarPlay is told
@@ -87,7 +88,10 @@ object CarPlay {
         )
     }
 
-    fun stop(done: () -> Unit = {}) = CarPlayHostIntegration.stopSession(done)
+    fun stop(done: () -> Unit = {}) = CarPlayHostIntegration.stopSession {
+        MainThreadWatch.release("carplay")
+        done()
+    }
 
     fun running(): Boolean = CarPlayHostIntegration.hasRunningSession()
 }

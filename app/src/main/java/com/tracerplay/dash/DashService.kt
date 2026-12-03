@@ -19,6 +19,7 @@ import com.tracerplay.sdl.DashEvent
 import com.tracerplay.sdl.SdlSession
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import com.tracerplay.MainThreadWatch
 import com.tracerplay.R
 import com.tracerplay.bike.Bike
 import com.tracerplay.bike.BikeSettings
@@ -84,6 +85,7 @@ class DashService : Service() {
             teardown("the USB cable is in: it wins over Wi-Fi")
             val mine = ++generation
             usbOpening = true
+            MainThreadWatch.acquire("dash")
             publish(DashState.Connecting("usb", 0))
             Thread({ openUsb(mine, accessory) }, "dash-usb-open").apply { isDaemon = true; start() }
             Bike.boot(this) // the ride starts CarPlay when the dash registers, unless the rider stopped it
@@ -104,6 +106,7 @@ class DashService : Service() {
         val network = intent.getParcelableExtra<Network>(EXTRA_NETWORK)
         teardown("restarted")
         val mine = ++generation
+        MainThreadWatch.acquire("dash")
         publish(DashState.Connecting(host, port))
         Thread({ connect(mine, host, port, network) }, "dash-connect").apply { isDaemon = true; start() }
         startBenchWatcher()
@@ -181,6 +184,7 @@ class DashService : Service() {
     }
 
     private fun teardown(why: String) {
+        MainThreadWatch.release("dash")
         val v = video; video = null; v?.stop()
         val sdl = session; session = null; sdl?.stop()
         val u = usb; usb = null; u?.close()

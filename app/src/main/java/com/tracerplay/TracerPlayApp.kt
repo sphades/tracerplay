@@ -8,7 +8,6 @@ class TracerPlayApp : Application() {
     override fun onCreate() {
         super.onCreate()
         RideLog.start(this)
-        MainThreadWatch.start()
         CarPlay.watch()
         Bike.install(DashServiceLink(this))
         // However the app was started (opened, a broadcast, Android restarting it): resume a ride the rider

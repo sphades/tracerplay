@@ -154,7 +154,7 @@ object Ride {
                 RideEvent.PowerIn -> powerIn()
                 RideEvent.PowerOut -> powerOut()
                 RideEvent.ScreenOff -> if (s.dashUp) fx += RideEffect.WakeScreen
-                RideEvent.ScreenOn -> Unit
+                RideEvent.ScreenOn -> if (s.phase == Phase.Joining) fx += RideEffect.RetryWifiNow
                 is RideEvent.WifiFound -> wifiFound(e.net)
                 is RideEvent.WifiLost -> when {
                     e.net != s.network -> Unit

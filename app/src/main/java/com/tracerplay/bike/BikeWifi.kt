@@ -154,11 +154,13 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
             onNetwork(existing)
             return
         }
+        val externalPower = onExternalPower()
+        val hurry = hurrying()
         val inputs = JoinPolicy.Inputs(
             // Locked counts as off: nobody is there to answer Android's network dialog on the lock screen
             // (2026-12-03: three dialog requests timed out at 30 s each while the bike waited).
             screenOff = power?.isInteractive == false || keyguard?.isKeyguardLocked == true,
-            externalPower = onExternalPower(),
+            externalPower = externalPower,
             password = settings.wifiPassword,
             sdkSupportsSpecifier = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
             remembered = JoinPolicy.remembered(settings.wifiAccessPoint, savedWpa3()),
@@ -173,14 +175,14 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 if (!waitingForAndroid) Log.i(TAG, "wifi: screen off -- waiting for the bike's power or Android to join the bike's network by itself")
                 waitingForAndroid = true
                 listener.onProblem("Waiting for the phone to join the bike's Wi-Fi")
-                handler.postDelayed({ join() }, SCREEN_OFF_CHECK_MILLIS)
+                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.WaitForManualJoin -> {
                 waitingForAndroid = false
                 listener.onProblem(if (move.needsPassword) "Join the bike's Wi-Fi (LB#...) in Android settings, or save its password"
                     else "Join the bike's Wi-Fi (LB#...) in Android settings")
                 Log.i(TAG, "wifi: waiting for the phone to join the bike's network")
-                handler.postDelayed({ join() }, WAIT_FOR_JOIN_MILLIS)
+                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.AskRemembered -> {
                 waitingForAndroid = false
@@ -194,7 +196,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 waitingQuietly = true
                 backoff.reset()
                 listener.onProblem("Waiting for the bike's Wi-Fi (switch the bike on)")
-                handler.postDelayed({ join() }, NOT_IN_RANGE_MILLIS)
+                handler.postDelayed({ join() }, JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.Ask -> {
                 waitingForAndroid = false
@@ -213,7 +215,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     @Suppress("DEPRECATION")
     private fun scanForBike(): Scan {
         val w = wifi ?: return Scan.Unknown
-        runCatching { w.startScan() }
+        if (hurrying() || onExternalPower()) runCatching { w.startScan() }
         val results = runCatching { w.scanResults }.getOrNull().orEmpty()
         if (results.isEmpty()) {
             if (!scanWarned) {
@@ -417,12 +419,9 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         private const val DIAL_TIMEOUT_MILLIS = 5_000
         private const val REDIAL_MILLIS = 3_000L
         private const val REJOIN_MILLIS = 2_000L
-        private const val WAIT_FOR_JOIN_MILLIS = 5_000L
         private const val REMEMBERED_RETRY_MILLIS = 1_000L
         private const val FAST_WINDOW_MILLIS = 5 * 60_000L
         private const val SLOW_RETRY_MILLIS = 30_000L
         private const val REMEMBERED_TIMEOUT_MILLIS = 8_000
-        private const val NOT_IN_RANGE_MILLIS = 3_000L
-        private const val SCREEN_OFF_CHECK_MILLIS = 3_000L
     }
 }

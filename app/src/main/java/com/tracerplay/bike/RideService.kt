@@ -24,6 +24,7 @@ import com.tracerplay.R
  */
 class RideService : Service() {
     private var controller: RideController? = null
+    @Volatile private var stopping = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -31,6 +32,7 @@ class RideService : Service() {
                 Intent.ACTION_POWER_CONNECTED -> RideEvent.PowerIn
                 Intent.ACTION_POWER_DISCONNECTED -> RideEvent.PowerOut
                 Intent.ACTION_SCREEN_OFF -> RideEvent.ScreenOff
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> RideEvent.ScreenOn
                 else -> return
             })
         }
@@ -45,7 +47,11 @@ class RideService : Service() {
         startInForeground(RideStatus())
         c.addListener { status -> startInForeground(status) }
         val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         ContextCompat.registerReceiver(this, receiver, filter, null, c.handler, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -54,11 +60,18 @@ class RideService : Service() {
         val c = controller ?: return START_NOT_STICKY
         when (intent?.action) {
             ACTION_STOP -> {
+                stopping = true
                 c.post(RideEvent.RiderStop)
-                c.handler.post { stopSelf() }
+                c.handler.post {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
-            ACTION_START -> c.post(RideEvent.RiderStart)
+            ACTION_START -> {
+                stopping = false
+                c.post(RideEvent.RiderStart)
+            }
             // The boot receiver, or Android restarting the service with no intent: the rider's Stop still wins.
             else -> c.post(RideEvent.Boot)
         }
@@ -66,6 +79,8 @@ class RideService : Service() {
     }
 
     override fun onDestroy() {
+        stopping = true
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { unregisterReceiver(receiver) }
         controller?.shutdown()
         if (Bike.controller === controller) Bike.controller = null
@@ -76,6 +91,7 @@ class RideService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startInForeground(status: RideStatus) {
+        if (stopping) return
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Bike dash", NotificationManager.IMPORTANCE_LOW))

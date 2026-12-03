@@ -29,58 +29,70 @@ object MainThreadWatch {
     @Volatile private var lastAnswer = 0L
     @Volatile private var frameRanSince: Int? = null
     private var suspect: Int? = null
-    private var started = false
+    private val tags = LinkedHashSet<String>()
     private var thread: Thread? = null
 
     internal var watcherFactory: () -> Thread = ::startDefaultWatcher
 
     @Synchronized fun acquire(tag: String) {
-        if (started) return
-        started = true
-        thread = watcherFactory()
+        tags += tag
+        if (thread == null) {
+            thread = watcherFactory()
+        }
     }
 
-    @Synchronized fun release(tag: String) {}
+    @Synchronized fun release(tag: String) {
+        if (!tags.remove(tag) || tags.isNotEmpty()) return
+        thread?.interrupt()
+        thread = null
+    }
 
-    @Synchronized fun isActive(): Boolean = started
+    @Synchronized fun isActive(): Boolean = thread != null
 
-    @Synchronized fun activeTags(): Set<String> = emptySet()
+    @Synchronized fun activeTags(): Set<String> = tags.toSet()
 
     @Synchronized internal fun resetForTest() {
         thread?.interrupt()
         thread = null
-        started = false
+        tags.clear()
         watcherFactory = ::startDefaultWatcher
     }
 
-    @Synchronized fun start() {
-        if (started) return
-        started = true
-        thread = startDefaultWatcher()
-    }
+    @Synchronized private fun isSameThread(t: Thread): Boolean = thread === t
 
     private fun startDefaultWatcher(): Thread {
+        lastAnswer = SystemClock.uptimeMillis()
+        frameRanSince = null
+        suspect = null
+        return Thread(::runLoop, "main-watch").apply { isDaemon = true; start() }
+    }
+
+    private fun runLoop() {
         val main = Handler(Looper.getMainLooper())
         val ping = Runnable { lastAnswer = SystemClock.uptimeMillis() }
-        return Thread({
-            var reported = false
-            while (true) {
-                main.post(ping)
+        var reported = false
+        val self = Thread.currentThread()
+        while (!self.isInterrupted && isSameThread(self)) {
+            main.post(ping)
+            try {
                 Thread.sleep(PING_MILLIS)
-                val stuck = SystemClock.uptimeMillis() - lastAnswer
-                if (stuck < STUCK_MILLIS) {
-                    if (reported) Log.i(TAG, "main thread answers again")
-                    reported = false
-                    continue
-                }
-                if (!reported) {
-                    reported = true
-                    Log.w(TAG, "main thread stuck for $stuck ms; head of queue: ${headBarrier()?.let { "sync barrier $it" } ?: "no barrier"}\n    at " +
-                        Looper.getMainLooper().thread.stackTrace.take(25).joinToString("\n    at "))
-                }
-                clearLeakedBarrier(main)
+            } catch (_: InterruptedException) {
+                break
             }
-        }, "main-watch").apply { isDaemon = true; start() }
+            if (self.isInterrupted || !isSameThread(self)) break
+            val stuck = SystemClock.uptimeMillis() - lastAnswer
+            if (stuck < STUCK_MILLIS) {
+                if (reported) Log.i(TAG, "main thread answers again")
+                reported = false
+                continue
+            }
+            if (!reported) {
+                reported = true
+                Log.w(TAG, "main thread stuck for $stuck ms; head of queue: ${headBarrier()?.let { "sync barrier $it" } ?: "no barrier"}\n    at " +
+                    Looper.getMainLooper().thread.stackTrace.take(25).joinToString("\n    at "))
+            }
+            clearLeakedBarrier(main)
+        }
     }
 
     private fun clearLeakedBarrier(main: Handler) {

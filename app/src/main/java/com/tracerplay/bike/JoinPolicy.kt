@@ -106,9 +106,13 @@ object JoinPolicy {
 
     /** Wait before checking again for a non-asking [move]. */
     fun waitMillis(move: Move, hurrying: Boolean, externalPower: Boolean): Long = when (move) {
-        Move.WaitScreenOff -> 3_000L
-        is Move.WaitForManualJoin -> 5_000L
-        Move.WaitOutOfRange -> 3_000L
+        Move.WaitScreenOff -> when {
+            !externalPower -> 60_000L
+            hurrying -> 3_000L
+            else -> 30_000L
+        }
+        is Move.WaitForManualJoin -> if (hurrying) 5_000L else 30_000L
+        Move.WaitOutOfRange -> if (hurrying) 3_000L else 30_000L
         is Move.Ask, is Move.AskRemembered -> 0L
     }
 
