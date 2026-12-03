@@ -63,8 +63,10 @@ class RideService : Service() {
                 stopping = true
                 c.post(RideEvent.RiderStop)
                 c.handler.post {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (stopping) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
                 return START_NOT_STICKY
             }

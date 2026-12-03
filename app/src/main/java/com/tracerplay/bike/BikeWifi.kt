@@ -58,6 +58,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     private var running = false
     private var network: Network? = null
     private var requestCallback: ConnectivityManager.NetworkCallback? = null
+    private var passiveCallback: ConnectivityManager.NetworkCallback? = null
     /** A network request is waiting for Android's answer (joined, or unavailable after its timeout). */
     private var asking = false
     @Volatile private var dialer: Thread? = null
@@ -83,6 +84,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         running = true
         hurry()
         suggestBikeNetwork()
+        watchPassive()
         join()
     }
 
@@ -90,6 +92,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         running = false
         searching(false)
         releaseRequest()
+        releasePassiveWatcher()
         dialer?.interrupt()
         dialer = null
         network = null
@@ -215,7 +218,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     @Suppress("DEPRECATION")
     private fun scanForBike(): Scan {
         val w = wifi ?: return Scan.Unknown
-        if (hurrying() || onExternalPower()) runCatching { w.startScan() }
+        runCatching { w.startScan() }
         val results = runCatching { w.scanResults }.getOrNull().orEmpty()
         if (results.isEmpty()) {
             if (!scanWarned) {
@@ -333,16 +336,17 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
 
     @Suppress("DEPRECATION")
     private fun findJoinedBikeNetwork(): Network? =
-        cm.allNetworks.firstOrNull { net ->
-            val caps = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+        cm.allNetworks.firstOrNull { isBikeNetwork(it) }
+
+    private fun isBikeNetwork(net: Network, caps: NetworkCapabilities? = cm.getNetworkCapabilities(net)): Boolean =
+        caps != null &&
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                cm.getLinkProperties(net)?.interfaceName?.startsWith("p2p") != true &&
-                JoinPolicy.isBikeSsid(ssidOf(net), settings.wifiSsid)
-        }
+            cm.getLinkProperties(net)?.interfaceName?.startsWith("p2p") != true &&
+            JoinPolicy.isBikeSsid(ssidOf(net, caps), settings.wifiSsid)
 
     @Suppress("DEPRECATION")
-    private fun ssidOf(net: Network): String? {
-        val info = cm.getNetworkCapabilities(net)?.transportInfo as? WifiInfo
+    private fun ssidOf(net: Network, caps: NetworkCapabilities? = null): String? {
+        val info = (caps ?: cm.getNetworkCapabilities(net))?.transportInfo as? WifiInfo
         // A WifiInfo from getNetworkCapabilities has its SSID redacted ("<unknown ssid>"), so
         // findJoinedBikeNetwork never matched; the connection info, with location permission, still
         // names the network the phone is on.
@@ -366,18 +370,42 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         searching(false)
         network = net
         backoff.reset() // joined: the next loss retries at the shortest wait
-        if (requestCallback == null) watchLoss()
         listener.onFound(net)
     }
 
-    /** For a network the phone joined by itself: notice when it goes. */
-    private fun watchLoss() {
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onLost(lostNet: Network) { if (lostNet == network) lost() }
+    /** Watch for a bike Wi-Fi network joined outside our request (suggestion or Android settings) and notice when it goes. */
+    private fun watchPassive() {
+        if (passiveCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback(callbackFlags()) {
+            override fun onAvailable(net: Network) = noticePassive(net, cm.getNetworkCapabilities(net))
+
+            override fun onCapabilitiesChanged(net: Network, caps: NetworkCapabilities) = noticePassive(net, caps)
+
+            override fun onLost(lostNet: Network) {
+                if (lostNet == network && requestCallback == null) lost()
+            }
         }
-        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-        runCatching { cm.registerNetworkCallback(request, callback, handler) }.onSuccess { requestCallback = callback }
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(request, callback, handler) }
+            .onSuccess { passiveCallback = callback }
+            .onFailure { Log.w(TAG, "wifi: could not watch passive Wi-Fi networks", it) }
+    }
+
+    private fun noticePassive(net: Network, caps: NetworkCapabilities?) {
+        if (!running || network != null || asking) return
+        if (!isBikeNetwork(net, caps)) return
+        releaseRequest()
+        handler.removeCallbacksAndMessages(null)
+        Log.i(TAG, "wifi: noticed the bike's network (${ssidOf(net, caps) ?: "name hidden"}) -- using it")
+        onNetwork(net)
+    }
+
+    private fun releasePassiveWatcher() {
+        passiveCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        passiveCallback = null
     }
 
     // ---- 2. Find the dash, 3. Dial ----
