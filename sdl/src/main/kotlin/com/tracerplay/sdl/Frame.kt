@@ -106,7 +106,7 @@ object FrameCodec {
         var counter = 0
         for (i in 0 until count) {
             betweenChunks()
-            counter = if (counter == 255) 1 else counter + 1
+            counter = nextCounter(counter)
             val info = if (i == count - 1) 0 else counter
             val off = i * room
             val len = minOf(room, data.size - off)
@@ -114,6 +114,13 @@ object FrameCodec {
             output.write(header, 0, HEADER_SIZE)
             output.write(data, off, len)
         }
+    }
+
+    private fun nextCounter(counter: Int): Int = if (counter == 255) 1 else counter + 1
+
+    private fun checkVersion(first: Int) {
+        val version = (first ushr 4) and 0xF
+        if (version < 2) throw ProtocolException("protocol version $version has no 12-byte header")
     }
 
     private fun writeHeader(
@@ -163,16 +170,14 @@ object FrameCodec {
         var got = input.read(header, 0, HEADER_SIZE)
         if (got < 0) return null
         while (got < HEADER_SIZE) {
-            if (got >= 1 && ((header[0].toInt() ushr 4) and 0xF) < 2) {
-                throw ProtocolException("protocol version ${(header[0].toInt() ushr 4) and 0xF} has no 12-byte header")
-            }
+            if (got >= 1) checkVersion(header[0].toInt() and 0xFF)
             val n = input.read(header, got, HEADER_SIZE - got)
             if (n < 0) throw EOFException("stream ended inside a frame")
             got += n
         }
         val first = header[0].toInt() and 0xFF
+        checkVersion(first)
         val version = (first ushr 4) and 0xF
-        if (version < 2) throw ProtocolException("protocol version $version has no 12-byte header")
         val size = getInt(header, 4)
         val messageId = getInt(header, 8)
         if (size < 0 || size > MAX_PAYLOAD) throw ProtocolException("frame data size $size")
@@ -198,7 +203,7 @@ object FrameCodec {
         frames += Frame(FrameType.FIRST, service, 0, sessionId, messageId, head)
         var counter = 0
         for (i in 0 until count) {
-            counter = if (counter == 255) 1 else counter + 1
+            counter = nextCounter(counter)
             val info = if (i == count - 1) 0 else counter
             val chunk = data.copyOfRange(i * room, minOf(data.size, (i + 1) * room))
             frames += Frame(FrameType.CONSECUTIVE, service, info, sessionId, messageId, chunk)
@@ -208,14 +213,13 @@ object FrameCodec {
 
     /** Puts frames of messages back together. Frames of different messages may interleave. */
     class Reassembler {
-        private class Partial(val key: Long, val total: Int, val count: Int) {
+        private class Partial(val total: Int, val count: Int) {
             val bytes = ByteArray(total)
             var pos = 0
             var frames = 0
         }
 
         private val partial = HashMap<Long, Partial>()
-        private var last: Partial? = null
 
         private fun keyOf(service: Int, messageId: Int): Long =
             (service.toLong() shl 32) or (messageId.toLong() and 0xFFFFFFFFL)
@@ -229,20 +233,16 @@ object FrameCodec {
                     if (frame.data.size != 8) throw ProtocolException("first frame data is ${frame.data.size} bytes, not 8")
                     val total = getInt(frame.data, 0)
                     if (total < 0 || total > MAX_PAYLOAD) throw ProtocolException("multi-frame size $total")
-                    val key = keyOf(frame.service, frame.messageId)
-                    val p = Partial(key, total, getInt(frame.data, 4))
-                    partial[key] = p
-                    last = p
+                    partial[keyOf(frame.service, frame.messageId)] = Partial(total, getInt(frame.data, 4))
                     return null
                 }
                 FrameType.CONSECUTIVE -> {
                     val key = keyOf(frame.service, frame.messageId)
-                    val p = last?.takeIf { it.key == key } ?: partial[key]
+                    val p = partial[key]
                         ?: throw ProtocolException("consecutive frame without a first frame (${frame.service to frame.messageId})")
                     val len = frame.data.size
                     if (p.pos + len > p.total) {
                         partial.remove(key)
-                        if (last === p) last = null
                         throw ProtocolException("multi-frame message: overflow past ${p.total}B")
                     }
                     System.arraycopy(frame.data, 0, p.bytes, p.pos, len)
@@ -250,7 +250,6 @@ object FrameCodec {
                     p.frames++
                     if (frame.info != 0) return null
                     partial.remove(key)
-                    if (last === p) last = null
                     if (p.pos != p.total || p.frames != p.count) {
                         throw ProtocolException("multi-frame message: expected ${p.total}B/${p.count} frames, got ${p.pos}B/${p.frames}")
                     }

@@ -93,7 +93,7 @@ class RideController(
         when (e) {
             RideEffect.StartWifi -> wifi.start()
             RideEffect.StopWifi -> wifi.stop()
-            RideEffect.RetryWifiNow -> wifi.retryNow()
+            is RideEffect.RetryWifiNow -> wifi.retryNow(hurry = e.hurry)
             is RideEffect.Dial -> wifi.dial(e.net.raw as Network)
             is RideEffect.DashStart -> { dashActive = true; dash.start(e.host, e.port, e.net.raw as Network) }
             RideEffect.DashStop -> if (dashActive) { dashActive = false; dash.stop() }

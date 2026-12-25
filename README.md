@@ -120,9 +120,9 @@ Do not long-press Back on the dash while CarPlay shows. On the dash, a long Back
 
 - TracerPlay runs the SDL session, OpenGL and H.264 video pipeline, and ride state machine on dedicated threads off Android's main thread. UI stalls do not freeze dash video or handlebar controls.
 - A watchdog checks Android's main thread every 500 ms and removes leaked `MessageQueue` sync barriers if the thread stalls for 2 seconds past a frame redraw. This restores CarPlay touch responsiveness after Android stalls.
-- TracerPlay clears stale Wi-Fi Direct groups before starting CarPlay. It restarts CarPlay if no video frame arrives within 45 seconds, and retries every 30 seconds while the dash is connected.
+- TracerPlay clears stale Wi-Fi Direct groups before starting CarPlay. It restarts CarPlay if no video frame arrives within 30 seconds, and retries every 10 seconds while the dash is connected.
 - While connected, TracerPlay holds a dimmed screen wake lock with the lock screen active. If the screen turns off, it pulses the screen back on for 3 seconds off the main thread.
-- TracerPlay keeps static CarPlay screens alive at 4 fps with keyframes every 2 seconds. If the 30-frame video queue fills up, it drops incoming frames until the next IDR keyframe.
+- TracerPlay keeps static CarPlay screens alive at 4 fps with keyframes every 2 seconds. If the 15-frame video queue fills up, it drops incoming frames until the next IDR keyframe.
 
 ### Auto-disconnect
 

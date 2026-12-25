@@ -22,16 +22,23 @@ object CarPlay {
         private set
     /** When the current start was asked for (uptime ms), or 0. */
     @Volatile private var startedAt = 0L
+    /** Bumped on every start/stop so a stale clearStaleGroup or stop callback cannot affect a newer session. */
+    @Volatile private var generation = 0
 
     /** Main thread, once: follows DiPlay's host so [live] says whether the iPhone is really projecting. */
     fun watch() {
         CarPlayHostIntegration.onHostState = { state ->
             when (state) {
                 CarPlayHostIntegration.HostState.FirstFrame -> { live = true; Log.i(TAG, "CarPlay: picture is up") }
-                CarPlayHostIntegration.HostState.Closed -> { live = false; startedAt = 0L; MainThreadWatch.release("carplay") }
+                CarPlayHostIntegration.HostState.Closed,
+                CarPlayHostIntegration.HostState.AuthenticationUnavailable -> {
+                    live = false; startedAt = 0L; MainThreadWatch.release("carplay")
+                }
                 // DiPlay is reconnecting by itself: give it the same time a fresh start gets.
                 is CarPlayHostIntegration.HostState.Retrying -> { if (live) startedAt = android.os.SystemClock.uptimeMillis(); live = false }
-                is CarPlayHostIntegration.HostState.RetriesStopped -> live = false
+                is CarPlayHostIntegration.HostState.RetriesStopped -> {
+                    live = false; startedAt = 0L; MainThreadWatch.release("carplay")
+                }
                 else -> Unit
             }
         }
@@ -45,6 +52,7 @@ object CarPlay {
      * phone's own Wi-Fi stays on the bike's network for the dash).
      */
     fun start(context: Context) {
+        val mine = ++generation
         MainThreadWatch.acquire("carplay")
         live = false
         startedAt = android.os.SystemClock.uptimeMillis()
@@ -52,11 +60,19 @@ object CarPlay {
         // this "car" has no audio output, so the iPhone never routes sound to the 7T.
         AirPlayPersistence.saveCarBluetoothAudio(context, true)
         AirPlayPersistence.saveLowLatencyDecoder(context, true)
-        CarPlayHostIntegration.mirrorLowLatency = true
         DashScreen.apply()
         AirPlayPersistence.saveWirelessEnabled(context, true)
         AirPlayPersistence.saveWirelessHotspotMode(context, WirelessHotspotMode.WIFI_P2P)
-        clearStaleGroup(context) { openHost(context) }
+        clearStaleGroup(context) {
+            if (mine != generation) return@clearStaleGroup
+            runCatching { openHost(context) }.onFailure {
+                Log.e(TAG, "could not open CarPlay host", it)
+                if (mine == generation) {
+                    startedAt = 0L
+                    MainThreadWatch.release("carplay")
+                }
+            }
+        }
     }
 
     /**
@@ -90,9 +106,14 @@ object CarPlay {
         )
     }
 
-    fun stop(done: () -> Unit = {}) = CarPlayHostIntegration.stopSession {
-        MainThreadWatch.release("carplay")
-        done()
+    fun stop(done: () -> Unit = {}) {
+        val mine = ++generation
+        live = false
+        startedAt = 0L
+        CarPlayHostIntegration.stopSession {
+            if (mine == generation) MainThreadWatch.release("carplay")
+            done()
+        }
     }
 
     fun running(): Boolean = CarPlayHostIntegration.hasRunningSession()

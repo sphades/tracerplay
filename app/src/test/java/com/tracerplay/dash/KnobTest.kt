@@ -1,8 +1,6 @@
 package com.tracerplay.dash
 
-import com.shilapi.xcertplay.CarPlayHostIntegration
 import com.shilapi.xcertplay.airplay.AirPlayKnobState
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,60 +10,54 @@ import org.junit.Test
 class KnobTest {
     private val sent = mutableListOf<Pair<AirPlayKnobState, Boolean>>()
     private var nextResult = true
+    private lateinit var knob: KnobDispatcher
 
     @Before fun setup() {
         sent.clear()
         nextResult = true
-        Knob.reset()
-        Knob.sender = { state, momentary ->
+        knob = KnobDispatcher { state, momentary ->
             sent += state to momentary
             nextResult
         }
     }
 
-    @After fun teardown() {
-        Knob.sender = { _, _ -> false }
-        Knob.reset()
-        Knob.sender = { state, momentary -> CarPlayHostIntegration.sendKnob(state, momentary = momentary) }
-    }
-
     @Test fun arrowDownHoldsUntilUpAndSkipsFollowupPress() {
-        assertTrue(Knob.edge("PRESET_3", down = true) {})
+        assertTrue(knob.edge("PRESET_3", down = true) {})
         assertEquals(listOf(AirPlayKnobState(x = Knob.NUDGE) to false), sent)
 
-        assertTrue(Knob.edge("PRESET_3", down = false) {})
+        assertTrue(knob.edge("PRESET_3", down = false) {})
         assertEquals(AirPlayKnobState() to false, sent.last())
         assertEquals(2, sent.size)
 
-        assertTrue(Knob.dispatch("PRESET_3", "SHORT") {})
+        assertTrue(knob.dispatch("PRESET_3", "SHORT") {})
         assertEquals(2, sent.size)
     }
 
     @Test fun backIsLeftToOnButtonPress() {
-        assertFalse(Knob.edge("PRESET_0", down = true) {})
-        assertFalse(Knob.edge("PRESET_0", down = false) {})
+        assertFalse(knob.edge("PRESET_0", down = true) {})
+        assertFalse(knob.edge("PRESET_0", down = false) {})
         assertTrue(sent.isEmpty())
 
-        assertTrue(Knob.dispatch("PRESET_0", "SHORT") {})
+        assertTrue(knob.dispatch("PRESET_0", "SHORT") {})
         assertEquals(listOf(AirPlayKnobState(back = true) to true), sent)
     }
 
     @Test fun failedEdgeDownDoesNotSuppressFollowupPressOrLeaveHeld() {
         nextResult = false
-        assertFalse(Knob.edge("PRESET_1", down = true) {})
+        assertFalse(knob.edge("PRESET_1", down = true) {})
         assertEquals(1, sent.size)
 
         nextResult = true
-        assertFalse(Knob.edge("PRESET_1", down = false) {})
+        assertFalse(knob.edge("PRESET_1", down = false) {})
         assertEquals(1, sent.size)
 
-        assertTrue(Knob.dispatch("PRESET_1", "SHORT") {})
+        assertTrue(knob.dispatch("PRESET_1", "SHORT") {})
         assertEquals(AirPlayKnobState(select = true) to true, sent.last())
     }
 
     @Test fun shortDispatchReleasesHeldButtonIfUpWasLost() {
-        assertTrue(Knob.edge("PRESET_2", down = true) {})
-        assertTrue(Knob.dispatch("PRESET_2", "SHORT") {})
+        assertTrue(knob.edge("PRESET_2", down = true) {})
+        assertTrue(knob.dispatch("PRESET_2", "SHORT") {})
         assertEquals(
             listOf(
                 AirPlayKnobState(x = -Knob.NUDGE) to false,
@@ -75,18 +67,36 @@ class KnobTest {
         )
     }
 
-    @Test fun longDispatchDoesNotReleasePrematurely() {
-        assertTrue(Knob.edge("PRESET_1", down = true) {})
-        assertTrue(Knob.dispatch("PRESET_1", "LONG") {})
+    @Test fun longDispatchDoesNotReleasePrematurelyAndLaterShortClearsOrphan() {
+        assertTrue(knob.edge("PRESET_1", down = true) {})
+        assertTrue(knob.dispatch("PRESET_1", "LONG") {})
         assertEquals(1, sent.size)
 
-        assertTrue(Knob.edge("PRESET_1", down = false) {})
+        // Lost BUTTONUP followed by a fresh SHORT clears the orphan hold and sends the short select.
+        assertTrue(knob.dispatch("PRESET_1", "SHORT") {})
+        assertEquals(
+            listOf(
+                AirPlayKnobState(select = true) to false,
+                AirPlayKnobState() to false,
+                AirPlayKnobState(select = true) to true,
+            ),
+            sent,
+        )
+    }
+
+    @Test fun releasingOlderButtonRestoresNewerHeldButton() {
+        assertTrue(knob.edge("PRESET_2", down = true) {})
+        assertTrue(knob.edge("PRESET_3", down = true) {})
+        assertTrue(knob.edge("PRESET_2", down = false) {})
+        assertEquals(AirPlayKnobState(x = Knob.NUDGE) to false, sent.last())
+
+        assertTrue(knob.edge("PRESET_3", down = false) {})
         assertEquals(AirPlayKnobState() to false, sent.last())
     }
 
     @Test fun resetReleasesHeldButton() {
-        assertTrue(Knob.edge("PRESET_4", down = true) {})
-        Knob.reset()
+        assertTrue(knob.edge("PRESET_4", down = true) {})
+        knob.reset()
         assertEquals(
             listOf(
                 AirPlayKnobState(y = -Knob.NUDGE) to false,
@@ -94,6 +104,6 @@ class KnobTest {
             ),
             sent,
         )
-        assertFalse(Knob.edge("PRESET_4", down = false) {})
+        assertFalse(knob.edge("PRESET_4", down = false) {})
     }
 }

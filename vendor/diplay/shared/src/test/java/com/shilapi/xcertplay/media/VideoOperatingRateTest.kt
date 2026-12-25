@@ -13,6 +13,8 @@ class VideoOperatingRateTest {
     @Test fun otherDecodersKeepTheirFormat() {
         assertEquals(0, videoOperatingRate(111, statsLabel = null, frameRate = 60)) // the cluster stream
         assertEquals(0, videoOperatingRate(110, statsLabel = " stream=110 mirror=centre", frameRate = 60))
+        assertEquals(30, videoOperatingRate(110, statsLabel = " stream=110 mirror=bike-dash", frameRate = 30, mirrorLowLatency = true))
+        assertEquals(0, videoOperatingRate(111, statsLabel = " stream=111 mirror=cluster", frameRate = 30, mirrorLowLatency = true))
     }
 
     @Test fun theRateIsTriedFirstOnItsOwnBeforeTheExistingFallbacks() {

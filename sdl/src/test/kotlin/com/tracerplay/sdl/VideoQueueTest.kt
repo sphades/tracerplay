@@ -65,4 +65,36 @@ class VideoQueueTest {
         assertEquals(listOf(7, 8, 5), VideoQueue.nalTypes(au))
         assertContentEquals(byteArrayOf(0, 0, 1, 0x67, 1, 2) + pps, VideoQueue.parameterSets(au))
     }
+
+    @Test fun emptyAndTruncatedBuffersAreIgnored() {
+        val q = VideoQueue().also { it.open() }
+        q.offer(sps + pps + idr(1), 0)
+        q.offer(ByteArray(0), 1)
+        q.offer(sc, 2)
+        q.offer(byteArrayOf(1, 2, 3, 4, 5), 3)
+        assertEquals(1, q.drain().size)
+        assertEquals(0, q.dropped)
+    }
+
+    @Test fun scanNalsMatchesNalTypesAcrossStartCodePatterns() {
+        val cases = listOf(
+            ByteArray(0),
+            sc,
+            sps,
+            pps,
+            sps + pps,
+            idr(1),
+            p(2),
+            byteArrayOf(0, 1) + byteArrayOf(0, 0, 1, 0x65, 9),
+            byteArrayOf(1, 0, 0, 1, 0x41, 7),
+        )
+        for (buf in cases) {
+            val types = VideoQueue.nalTypes(buf)
+            val flags = VideoQueue.scanNals(buf)
+            assertEquals(7 in types, flags and 1 != 0)
+            assertEquals(8 in types, flags and 2 != 0)
+            assertEquals(5 in types, flags and 4 != 0)
+            assertEquals(types.any { it != 7 && it != 8 }, flags and 8 != 0)
+        }
+    }
 }

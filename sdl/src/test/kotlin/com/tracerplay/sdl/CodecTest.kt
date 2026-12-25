@@ -65,6 +65,52 @@ class CodecTest {
         }
     }
 
+    @Test fun writeMessageAllowsControlFrameWithSharedHeaderBetweenChunks() {
+        val data = Random(123).nextBytes(400)
+        val out = java.io.ByteArrayOutputStream()
+        val header = ByteArray(FrameCodec.HEADER_SIZE + 8)
+        val control = Frame(FrameType.CONTROL, Service.RPC, ControlInfo.HEARTBEAT_ACK, 1, 99)
+        var injected = false
+        FrameCodec.writeMessage(Service.VIDEO, 1, 7, data, mtu = 112, output = out, header = header) {
+            if (!injected) {
+                injected = true
+                FrameCodec.writeFrame(control, out, header)
+            }
+        }
+        val input = java.io.ByteArrayInputStream(out.toByteArray())
+        val reassembler = FrameCodec.Reassembler()
+        var sawControl = false
+        var video: Message? = null
+        while (true) {
+            val f = FrameCodec.read(input) ?: break
+            if (f.type == FrameType.CONTROL) sawControl = true
+            reassembler.accept(f)?.let { video = it }
+        }
+        assertEquals(true, sawControl)
+        assertContentEquals(data, video!!.data)
+    }
+
+    @Test fun readHandlesOneByteChunksAndRejectsVersion1() {
+        val encoded = FrameCodec.encode(Frame(FrameType.SINGLE, Service.RPC, 0, 0xF0, 42, byteArrayOf(1, 2, 3)))
+        val oneByte = object : java.io.InputStream() {
+            var pos = 0
+            override fun read(): Int = if (pos < encoded.size) encoded[pos++].toInt() and 0xFF else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= encoded.size) return -1
+                b[off] = encoded[pos++]
+                return 1
+            }
+        }
+        val frame = FrameCodec.read(oneByte)!!
+        assertEquals(0xF0, frame.sessionId)
+        assertEquals(42, frame.messageId)
+        assertContentEquals(byteArrayOf(1, 2, 3), frame.data)
+
+        assertFailsWith<ProtocolException> {
+            FrameCodec.read(ByteArrayInputStream(byteArrayOf(0x10)))
+        }
+    }
+
     @Test fun consecutiveCountersWrapTo1AndTheLastIsZero() {
         val frames = FrameCodec.split(Service.VIDEO, 1, 1, ByteArray(100 * 600), mtu = 112)
         val infos = frames.filter { it.type == FrameType.CONSECUTIVE }.map { it.info }

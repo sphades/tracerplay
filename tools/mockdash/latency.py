@@ -28,9 +28,11 @@ def frames(run):
     """Each decoded picture with the arrival time of the dash message it came in. Each message is one
     picture (the app sends one access unit per message); an AUD in front of each makes ffmpeg's frame
     split follow the messages, which its own parser does not always do."""
-    rows = [line.split("\t") for line in open(os.path.join(run, "frames.tsv")) if line.strip()]
+    with open(os.path.join(run, "frames.tsv")) as f:
+        rows = [line.split("\t") for line in f if line.strip()]
     times = [float(r[0]) for r in rows]
-    data = open(os.path.join(run, "video.h264"), "rb").read()
+    with open(os.path.join(run, "video.h264"), "rb") as f:
+        data = f.read()
     out, off = bytearray(), 0
     for r in rows:
         size = int(r[1])
@@ -57,10 +59,11 @@ def main():
     ap.add_argument("--moves", action="store_true", help="count focus moves during each press instead of latency")
     args = ap.parse_args()
     presses = []
-    for line in open(os.path.join(args.run, "presses.tsv")):
-        t, name, mode, hold = line.rstrip("\n").split("\t")
-        if float(t) >= args.since:
-            presses.append((float(t), name, mode, int(hold)))
+    with open(os.path.join(args.run, "presses.tsv")) as f:
+        for line in f:
+            t, name, mode, hold = line.rstrip("\n").split("\t")
+            if float(t) >= args.since:
+                presses.append((float(t), name, mode, int(hold)))
     times, pics = frames(args.run)
     if args.moves:
         for t, name, mode, hold in presses:

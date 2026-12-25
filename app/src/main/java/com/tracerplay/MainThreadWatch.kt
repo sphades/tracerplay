@@ -26,9 +26,6 @@ object MainThreadWatch {
     private const val PING_MILLIS = 500L
     private const val STUCK_MILLIS = 2_000L
 
-    @Volatile private var lastAnswer = 0L
-    @Volatile private var frameRanSince: Int? = null
-    private var suspect: Int? = null
     private val tags = LinkedHashSet<String>()
     private var thread: Thread? = null
 
@@ -47,9 +44,9 @@ object MainThreadWatch {
         thread = null
     }
 
-    @Synchronized fun isActive(): Boolean = thread != null
+    @Synchronized internal fun isActive(): Boolean = thread != null
 
-    @Synchronized fun activeTags(): Set<String> = tags.toSet()
+    @Synchronized internal fun activeTags(): Set<String> = tags.toSet()
 
     @Synchronized internal fun resetForTest() {
         thread?.interrupt()
@@ -60,57 +57,61 @@ object MainThreadWatch {
 
     @Synchronized private fun isSameThread(t: Thread): Boolean = thread === t
 
-    private fun startDefaultWatcher(): Thread {
-        lastAnswer = SystemClock.uptimeMillis()
-        frameRanSince = null
-        suspect = null
-        return Thread(::runLoop, "main-watch").apply { isDaemon = true; start() }
+    private fun startDefaultWatcher(): Thread = Watcher().let { w ->
+        Thread({ w.runLoop() }, "main-watch").apply { isDaemon = true; start() }
     }
 
-    private fun runLoop() {
-        val main = Handler(Looper.getMainLooper())
-        val ping = Runnable { lastAnswer = SystemClock.uptimeMillis() }
-        var reported = false
-        val self = Thread.currentThread()
-        while (!self.isInterrupted && isSameThread(self)) {
-            main.post(ping)
-            try {
-                Thread.sleep(PING_MILLIS)
-            } catch (_: InterruptedException) {
-                break
-            }
-            if (self.isInterrupted || !isSameThread(self)) break
-            val stuck = SystemClock.uptimeMillis() - lastAnswer
-            if (stuck < STUCK_MILLIS) {
-                if (reported) Log.i(TAG, "main thread answers again")
-                reported = false
-                continue
-            }
-            if (!reported) {
-                reported = true
-                Log.w(TAG, "main thread stuck for $stuck ms; head of queue: ${headBarrier()?.let { "sync barrier $it" } ?: "no barrier"}\n    at " +
-                    Looper.getMainLooper().thread.stackTrace.take(25).joinToString("\n    at "))
-            }
-            clearLeakedBarrier(main)
-        }
-    }
+    /** Per-watcher state so a retiring thread can never race with a newly started watcher. */
+    private class Watcher {
+        @Volatile private var lastAnswer = SystemClock.uptimeMillis()
+        @Volatile private var frameRanSince: Int? = null
+        private var suspect: Int? = null
 
-    private fun clearLeakedBarrier(main: Handler) {
-        val token = headBarrier() ?: run { suspect = null; return }
-        if (token != suspect) {
-            suspect = token
-            frameRanSince = null
-            // Asynchronous, so it passes the barrier; the frame callback runs in the next redraw.
-            main.sendMessage(Message.obtain(main) {
-                Choreographer.getInstance().postFrameCallback { frameRanSince = token }
-            }.apply { isAsynchronous = true })
-            return
+        fun runLoop() {
+            val main = Handler(Looper.getMainLooper())
+            val ping = Runnable { lastAnswer = SystemClock.uptimeMillis() }
+            var reported = false
+            val self = Thread.currentThread()
+            while (!self.isInterrupted && isSameThread(self)) {
+                main.post(ping)
+                try {
+                    Thread.sleep(PING_MILLIS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (self.isInterrupted || !isSameThread(self)) break
+                val stuck = SystemClock.uptimeMillis() - lastAnswer
+                if (stuck < STUCK_MILLIS) {
+                    if (reported) Log.i(TAG, "main thread answers again")
+                    reported = false
+                    continue
+                }
+                if (!reported) {
+                    reported = true
+                    Log.w(TAG, "main thread stuck for $stuck ms; head of queue: ${headBarrier()?.let { "sync barrier $it" } ?: "no barrier"}\n    at " +
+                        Looper.getMainLooper().thread.stackTrace.take(25).joinToString("\n    at "))
+                }
+                clearLeakedBarrier(main)
+            }
         }
-        if (frameRanSince != token) return // no redraw yet (the screen may be off): wait
-        runCatching { removeSyncBarrier.invoke(Looper.getMainLooper().queue, token) }
-            .onSuccess { Log.w(TAG, "main thread: removed leaked sync barrier $token (a redraw ran past it); ordinary jobs run again") }
-            .onFailure { Log.e(TAG, "main thread: could not remove sync barrier $token", it) }
-        suspect = null
+
+        private fun clearLeakedBarrier(main: Handler) {
+            val token = headBarrier() ?: run { suspect = null; return }
+            if (token != suspect) {
+                suspect = token
+                frameRanSince = null
+                // Asynchronous, so it passes the barrier; the frame callback runs in the next redraw.
+                main.sendMessage(Message.obtain(main) {
+                    Choreographer.getInstance().postFrameCallback { frameRanSince = token }
+                }.apply { isAsynchronous = true })
+                return
+            }
+            if (frameRanSince != token) return // no redraw yet (the screen may be off): wait
+            runCatching { removeSyncBarrier.invoke(Looper.getMainLooper().queue, token) }
+                .onSuccess { Log.w(TAG, "main thread: removed leaked sync barrier $token (a redraw ran past it); ordinary jobs run again") }
+                .onFailure { Log.e(TAG, "main thread: could not remove sync barrier $token", it) }
+            suspect = null
+        }
     }
 
     /** The token of the sync barrier at the head of the main queue, or null. */

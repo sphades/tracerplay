@@ -35,11 +35,11 @@ class VideoQueue(private val capacity: Int = 30) {
         val flags = scanNals(data)
         val hasSps = flags and FLAG_SPS != 0
         val hasPps = flags and FLAG_PPS != 0
-        val onlyParams = flags != 0 && (flags and FLAG_NON_PARAM == 0)
+        val onlyParams = flags and FLAG_NON_PARAM == 0
         val idr = flags and FLAG_IDR != 0
         synchronized(lock) {
             if (hasSps && hasPps) params = parameterSets(data)
-            if (onlyParams) return // parameter sets alone: cached, nothing to show
+            if (onlyParams) return // parameter sets alone (or empty/no-start-code buffer): nothing to show
             if (!open) { dropped++; return }
             if (waitingForIdr && !idr) { dropped++; return }
             if (idr) {
@@ -65,9 +65,8 @@ class VideoQueue(private val capacity: Int = 30) {
         private const val FLAG_IDR = 4
         private const val FLAG_NON_PARAM = 8
 
-        /** Zero-allocation NAL presence scan over an Annex-B buffer. */
-        internal fun scanNals(data: ByteArray): Int {
-            var flags = 0
+        /** Iterates every Annex-B NAL unit (3- or 4-byte start code) with zero allocation. */
+        private inline fun forEachNal(data: ByteArray, body: (codeStart: Int, nalPos: Int, type: Int) -> Unit) {
             val limit = data.size - 3
             var i = 0
             while (i < limit) {
@@ -82,15 +81,23 @@ class VideoQueue(private val capacity: Int = 30) {
                         b2 == 0 && i + 4 < data.size && data[i + 3].toInt() == 1 -> i + 4
                         else -> { i++; continue }
                     }
-                    when (data[nalPos].toInt() and 0x1F) {
-                        7 -> flags = flags or FLAG_SPS
-                        8 -> flags = flags or FLAG_PPS
-                        5 -> flags = flags or FLAG_IDR or FLAG_NON_PARAM
-                        else -> flags = flags or FLAG_NON_PARAM
-                    }
+                    body(i, nalPos, data[nalPos].toInt() and 0x1F)
                     i = nalPos + 1
                 } else {
                     i++
+                }
+            }
+        }
+
+        /** Zero-allocation NAL presence scan over an Annex-B buffer. */
+        internal fun scanNals(data: ByteArray): Int {
+            var flags = 0
+            forEachNal(data) { _, _, type ->
+                flags = flags or when (type) {
+                    7 -> FLAG_SPS
+                    8 -> FLAG_PPS
+                    5 -> FLAG_IDR or FLAG_NON_PARAM
+                    else -> FLAG_NON_PARAM
                 }
             }
             return flags
@@ -99,58 +106,20 @@ class VideoQueue(private val capacity: Int = 30) {
         /** NAL unit types in an Annex-B buffer (start code 00 00 01 or 00 00 00 01). */
         fun nalTypes(data: ByteArray): List<Int> {
             val out = ArrayList<Int>(4)
-            val limit = data.size - 3
-            var i = 0
-            while (i < limit) {
-                if (data[i + 1].toInt() != 0) {
-                    i += 2
-                    continue
-                }
-                if (data[i].toInt() == 0) {
-                    val b2 = data[i + 2].toInt()
-                    val nalPos = when {
-                        b2 == 1 -> i + 3
-                        b2 == 0 && i + 4 < data.size && data[i + 3].toInt() == 1 -> i + 4
-                        else -> { i++; continue }
-                    }
-                    out += data[nalPos].toInt() and 0x1F
-                    i = nalPos + 1
-                } else {
-                    i++
-                }
-            }
+            forEachNal(data) { _, _, type -> out += type }
             return out
         }
 
         /** SPS and PPS NAL units of [data], each with its start code, joined. */
         fun parameterSets(data: ByteArray): ByteArray {
             val out = java.io.ByteArrayOutputStream(64)
-            val limit = data.size - 3
-            var i = 0
             var paramStart = -1
-            while (i < limit) {
-                if (data[i + 1].toInt() != 0) {
-                    i += 2
-                    continue
+            forEachNal(data) { codeStart, _, type ->
+                if (paramStart >= 0) {
+                    out.write(data, paramStart, codeStart - paramStart)
+                    paramStart = -1
                 }
-                if (data[i].toInt() == 0) {
-                    val b2 = data[i + 2].toInt()
-                    val codeStart = i
-                    val nalPos = when {
-                        b2 == 1 -> i + 3
-                        b2 == 0 && i + 4 < data.size && data[i + 3].toInt() == 1 -> i + 4
-                        else -> { i++; continue }
-                    }
-                    if (paramStart >= 0) {
-                        out.write(data, paramStart, codeStart - paramStart)
-                        paramStart = -1
-                    }
-                    val type = data[nalPos].toInt() and 0x1F
-                    if (type == 7 || type == 8) paramStart = codeStart
-                    i = nalPos + 1
-                } else {
-                    i++
-                }
+                if (type == 7 || type == 8) paramStart = codeStart
             }
             if (paramStart >= 0) out.write(data, paramStart, data.size - paramStart)
             return out.toByteArray()

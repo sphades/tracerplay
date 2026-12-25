@@ -118,13 +118,13 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     }
 
     /**
-     * The phone's power came on, which the bike's ignition does: try the bike's network now instead of
-     * waiting out the retry back-off. Nothing to do while joined or while a request is already asking.
+     * Try the bike's network now instead of waiting out the retry back-off. Only [hurry] (power on,
+     * ride start, network drop) extends the 5-minute fast window and partial wake lock.
      */
-    fun retryNow() {
-        hurry()
+    fun retryNow(hurry: Boolean = true) {
+        if (hurry) hurry()
         if (!running || network != null || asking) return
-        Log.i(TAG, "wifi: power came on -- trying the bike's network now")
+        Log.i(TAG, "wifi: ${if (hurry) "power came on" else "screen on"} -- trying the bike's network now")
         backoff.reset()
         cancelRetries()
         join()
@@ -185,6 +185,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
         )
         when (val move = JoinPolicy.decide(inputs)) {
             JoinPolicy.Move.WaitScreenOff -> {
+                searching(false)
                 // Android blocklists the bike suggestion (no internet), so it never auto-joins; the old
                 // gate waited for it forever. Plugging in (ignition) wakes the screen ~10 s and asks.
                 if (!waitingForAndroid) Log.i(TAG, "wifi: screen off -- waiting for the bike's power or Android to join the bike's network by itself")
@@ -193,6 +194,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 scheduleJoin(JoinPolicy.waitMillis(move, hurry, externalPower))
             }
             is JoinPolicy.Move.WaitForManualJoin -> {
+                searching(false)
                 waitingForAndroid = false
                 listener.onProblem(if (move.needsPassword) "Join the bike's Wi-Fi (LB#...) in Android settings, or save its password"
                     else "Join the bike's Wi-Fi (LB#...) in Android settings")
@@ -206,6 +208,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
                 ask(listOf(move.way))
             }
             JoinPolicy.Move.WaitOutOfRange -> {
+                searching(false)
                 waitingForAndroid = false
                 if (!waitingQuietly) Log.i(TAG, "wifi: the bike's network is not in range -- waiting without asking Android")
                 waitingQuietly = true
@@ -371,6 +374,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
     private fun lost() {
         Log.i(TAG, "wifi: the bike's network went away -- joining again")
         hurry()
+        releaseRequest()
         val gone = network
         network = null
         dialer?.interrupt()
@@ -395,7 +399,7 @@ class BikeWifi(private val context: Context, private val handler: Handler, priva
             override fun onCapabilitiesChanged(net: Network, caps: NetworkCapabilities) = noticePassive(net, caps)
 
             override fun onLost(lostNet: Network) {
-                if (lostNet == network && requestCallback == null) lost()
+                if (lostNet == network) lost()
             }
         }
         val request = NetworkRequest.Builder()

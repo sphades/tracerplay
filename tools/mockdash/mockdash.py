@@ -298,6 +298,8 @@ class Session:
             self.send_frame(0, service, 0x05, b"", msg_id)
             if service == NAV and self.video_file:
                 self.video_file.close(); self.video_file = None
+            if service == NAV and self.frames_file:
+                self.frames_file.close(); self.frames_file = None
         elif info == 0x07:
             log("<- RegisterSecondaryTransport (NAK)")
             self.send_frame(0, CONTROL, 0x09, b"", msg_id)
@@ -372,6 +374,8 @@ class Session:
     def finish(self):
         if self.video_file:
             self.video_file.close()
+        if self.frames_file:
+            self.frames_file.close()
         log("session summary: RPCs=%s video messages=%d video bytes=%d" % (self.rpc_counts, self.video_frames, self.video_bytes))
         try:
             self.conn.close()

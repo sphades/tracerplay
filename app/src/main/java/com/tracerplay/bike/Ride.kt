@@ -100,8 +100,8 @@ enum class TimerId { Grace, Redial, CarPlayRetry, StopTimeout }
 sealed interface RideEffect {
     data object StartWifi : RideEffect
     data object StopWifi : RideEffect
-    /** Power came on while looking for the bike's Wi-Fi: skip the retry back-off. */
-    data object RetryWifiNow : RideEffect
+    /** Look for the bike's Wi-Fi now; [hurry] re-arms the fast retry and wake-lock window (ignition/cable). */
+    data class RetryWifiNow(val hurry: Boolean = true) : RideEffect
     /** Probe the dash's address over [net] until it answers (then [RideEvent.DashReachable]). */
     data class Dial(val net: NetRef) : RideEffect
 
@@ -154,7 +154,7 @@ object Ride {
                 RideEvent.PowerIn -> powerIn()
                 RideEvent.PowerOut -> powerOut()
                 RideEvent.ScreenOff -> if (s.dashUp) fx += RideEffect.WakeScreen
-                RideEvent.ScreenOn -> if (s.phase == Phase.Joining) fx += RideEffect.RetryWifiNow
+                RideEvent.ScreenOn -> if (s.phase == Phase.Joining) fx += RideEffect.RetryWifiNow(hurry = false)
                 is RideEvent.WifiFound -> wifiFound(e.net)
                 is RideEvent.WifiLost -> when {
                     e.net != s.network -> Unit
@@ -220,7 +220,7 @@ object Ride {
                     note("bike off check: power is back and the dash never left -- armed again")
                     arm()
                 }
-                s.phase == Phase.Joining -> fx += RideEffect.RetryWifiNow
+                s.phase == Phase.Joining -> fx += RideEffect.RetryWifiNow(hurry = true)
             }
         }
 
@@ -304,7 +304,7 @@ object Ride {
             if (s.phase != Phase.Stopping) set { copy(phase = if (cable && net == null) Phase.Joining else Phase.Dialling) }
             // The cable came out: back to the bike's Wi-Fi at once, joined already or not.
             if (cable && s.phase == Phase.Dialling && net != null) fx += RideEffect.Dial(net)
-            if (cable && s.phase == Phase.Joining) fx += RideEffect.RetryWifiNow
+            if (cable && s.phase == Phase.Joining) fx += RideEffect.RetryWifiNow(hurry = true)
             if (s.armed && !s.graceRunning) {
                 set { copy(graceRunning = true) }
                 note("bike off check: the dash went (${e.reason}) -- stopping CarPlay in ${Ride.GRACE_MILLIS / 1000} s unless it comes back")

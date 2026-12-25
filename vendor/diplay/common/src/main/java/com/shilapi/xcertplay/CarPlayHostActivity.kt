@@ -5532,7 +5532,8 @@ open class CarPlayHostActivity : ComponentActivity() {
             videoPacingDelayMillis = if (smoothVideo) smoothVideoDelayMillis(fps) else 0,
             mainVideoFrameRate = fps,
             vendorLowLatencyDecoder = AirPlayPersistence.loadLowLatencyDecoder(this),
-            mirrorLowLatency = CarPlayHostIntegration.mirrorLowLatency,
+            // In headlessHost mode the mirror is the primary display on the dash.
+            mirrorLowLatency = CarPlayHostIntegration.headlessHost,
             mtkDecoderTuningEnabled = AirPlayPersistence.loadMtkDecoderTuning(this),
             navigationPromptAudioFocus = AirPlayPersistence.loadNavigationPromptAudioFocus(this),
         )

@@ -171,7 +171,7 @@ class DashService : Service() {
                     .also { it.start(); it.requestKeyframe() }
                 publish(DashState.Streaming(event.width, event.height))
             }
-            is DashEvent.VideoStop -> { video?.stop(); video = null; publish(DashState.Registered(cable = usb != null)) }
+            is DashEvent.VideoStop -> { Knob.reset(); video?.stop(); video = null; publish(DashState.Registered(cable = usb != null)) }
             is DashEvent.ButtonEdge -> Knob.edge(event.name, event.down) { Log.i(TAG, "$it (video queue ${sdl.videoQueued})") }
             is DashEvent.Button -> Knob.dispatch(event.name, event.mode) { Log.i(TAG, "$it (video queue ${sdl.videoQueued})") }
             is DashEvent.Ended -> finish(event.reason)
@@ -186,6 +186,7 @@ class DashService : Service() {
 
     private fun teardown(why: String) {
         MainThreadWatch.release("dash")
+        Knob.reset()
         val v = video; video = null; v?.stop()
         val sdl = session; session = null; sdl?.stop()
         val u = usb; usb = null; u?.close()

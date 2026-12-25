@@ -81,14 +81,10 @@ class DashVideo(
     private var mirrorSurface: Surface? = null
     private var oesTex = 0
     private var patternTex = 0
-    private var oesProgram = 0
-    private var flatProgram = 0
-    private var oesTexLoc = 0
-    private var oesMatLoc = 0
-    private var oesPosLoc = 0
-    private var flatTexLoc = 0
-    private var flatMatLoc = 0
-    private var flatPosLoc = 0
+    private class GlProgram(val id: Int, val texLoc: Int, val matLoc: Int, val posLoc: Int)
+
+    private var oesProgram: GlProgram? = null
+    private var flatProgram: GlProgram? = null
     private var patternBitmap: Bitmap? = null
     private var patternCanvas: Canvas? = null
     private val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -132,20 +128,13 @@ class DashVideo(
     private fun init() {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
         enc.post { runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) } }
-        val encoder = openEncoder()
-        val surface = encoder.createInputSurface()
+        val (encoder, surface) = openEncoder()
         codec = encoder
         inputSurface = surface
 
         initEgl(surface)
         oesProgram = program(VERTEX, FRAGMENT_OES)
-        oesTexLoc = GLES20.glGetUniformLocation(oesProgram, "sTexture")
-        oesMatLoc = GLES20.glGetUniformLocation(oesProgram, "uTexMatrix")
-        oesPosLoc = GLES20.glGetAttribLocation(oesProgram, "aPosition")
         flatProgram = program(VERTEX, FRAGMENT_FLAT)
-        flatTexLoc = GLES20.glGetUniformLocation(flatProgram, "sTexture")
-        flatMatLoc = GLES20.glGetUniformLocation(flatProgram, "uTexMatrix")
-        flatPosLoc = GLES20.glGetAttribLocation(flatProgram, "aPosition")
         oesTex = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         patternTex = newTexture(GLES20.GL_TEXTURE_2D)
         patternBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { patternCanvas = Canvas(it) }
@@ -157,7 +146,6 @@ class DashVideo(
         mirrorTexture = texture
         mirrorSurface = Surface(texture).also { CarPlayHostIntegration.setMainScreenMirror(config.mirrorKey, it) }
 
-        encoder.start()
         lastKeyMs = SystemClock.uptimeMillis()
         Log.i(TAG, "dash video: ${width}x$height, ${config.bitrate / 1000} kbit/s, mirror '${config.mirrorKey}' registered")
         scheduleDraw(0)
@@ -165,58 +153,65 @@ class DashVideo(
     }
 
     /**
-     * Baseline, constant bit rate, as the dash's slow link wants; some encoders refuse a profile or mode
-     * at configure, so each refusal drops one setting (and logs it) rather than losing the video.
+     * Baseline, constant bit rate, low latency, as the dash's slow link wants. Probes the default
+     * encoder once so Qualcomm vendor keys are only attempted on Qualcomm codecs, and runs
+     * createInputSurface() and start() inside the retry block so late rejections fall back cleanly.
      */
-    private fun openEncoder(): MediaCodec {
+    private fun openEncoder(): Pair<MediaCodec, Surface> {
         data class Attempt(val profile: Boolean, val cbr: Boolean, val lowLatency: Boolean, val vendorKey: Boolean)
-        var lastError: Exception? = null
+        val firstCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val firstName = runCatching { firstCodec.name }.getOrNull().orEmpty()
+        val qcom = firstName.startsWith("c2.qti.") || firstName.startsWith("OMX.qcom.")
+        val attempts = buildList {
+            if (qcom) add(Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = true))
+            add(Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = false))
+            add(Attempt(profile = true, cbr = true, lowLatency = false, vendorKey = false))
+            add(Attempt(profile = false, cbr = true, lowLatency = false, vendorKey = false))
+            add(Attempt(profile = false, cbr = false, lowLatency = false, vendorKey = false))
+        }
         val iFrameSeconds = (config.keyframeEveryMs / 1000L).toInt().coerceAtLeast(1)
-        val attempts = listOf(
-            Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = true),
-            Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = false),
-            Attempt(profile = true, cbr = true, lowLatency = false, vendorKey = false),
-            Attempt(profile = false, cbr = true, lowLatency = false, vendorKey = false),
-            Attempt(profile = false, cbr = false, lowLatency = false, vendorKey = false),
-        )
+        var lastError: Exception? = null
+        var candidate: MediaCodec? = firstCodec
         for (attempt in attempts) {
-            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val codec = candidate ?: MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            candidate = null
             val codecName = runCatching { codec.name }.getOrNull().orEmpty()
-            val qcom = codecName.startsWith("c2.qti.") || codecName.startsWith("OMX.qcom.")
-            if (attempt.vendorKey && !qcom) {
-                runCatching { codec.release() }
-                continue
-            }
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, config.bitrate)
-                setInteger(MediaFormat.KEY_FRAME_RATE, config.maxFps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameSeconds)
-                if (attempt.cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                if (attempt.profile) {
-                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                    setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
-                }
-                if (attempt.lowLatency) {
-                    setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    setInteger(MediaFormat.KEY_OPERATING_RATE, config.maxFps)
-                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                    }
-                    if (attempt.vendorKey && qcom) {
-                        setInteger("vendor.qti-ext-enc-low-latency.enable", 1)
-                    }
-                }
-            }
+            var surface: Surface? = null
             try {
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, config.bitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, config.maxFps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameSeconds)
+                    if (attempt.cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                    if (attempt.profile) {
+                        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+                        setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                    }
+                    if (attempt.lowLatency) {
+                        setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, config.maxFps)
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            runCatching { codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).isFeatureSupported("low-latency") }.getOrDefault(false)
+                        ) {
+                            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                        }
+                        if (attempt.vendorKey && qcom) {
+                            setInteger("vendor.qti-ext-enc-low-latency.enable", 1)
+                        }
+                    }
+                }
                 codec.setCallback(callback, enc)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = codec.createInputSurface()
+                codec.start()
                 Log.i(TAG, "dash video: encoder configured ($codecName, $attempt)")
-                return codec
+                return codec to surface
             } catch (e: Exception) {
                 Log.w(TAG, "dash video: encoder refused $codecName $attempt: $e")
                 lastError = e
+                runCatching { surface?.release() }
                 runCatching { codec.release() }
             }
         }
@@ -233,20 +228,19 @@ class DashVideo(
                     val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     val isKey = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                     val cfg = config0
-                    when {
-                        isConfig -> config0 = ByteArray(info.size).also { buf.get(it) }
-                        isKey && cfg != null -> {
-                            val out = ByteArray(cfg.size + info.size)
-                            System.arraycopy(cfg, 0, out, 0, cfg.size)
-                            buf.get(out, cfg.size, info.size)
-                            framesOut.incrementAndGet()
-                            sink(out, info.presentationTimeUs)
+                    if (isConfig) {
+                        config0 = ByteArray(info.size).also { buf.get(it) }
+                    } else {
+                        val out = if (isKey && cfg != null) {
+                            ByteArray(cfg.size + info.size).also {
+                                System.arraycopy(cfg, 0, it, 0, cfg.size)
+                                buf.get(it, cfg.size, info.size)
+                            }
+                        } else {
+                            ByteArray(info.size).also { buf.get(it) }
                         }
-                        else -> {
-                            val bytes = ByteArray(info.size).also { buf.get(it) }
-                            framesOut.incrementAndGet()
-                            sink(bytes, info.presentationTimeUs)
-                        }
+                        framesOut.incrementAndGet()
+                        sink(out, info.presentationTimeUs)
                     }
                 }
             }.onFailure { Log.w(TAG, "dash video: output failed", it) }
@@ -305,15 +299,17 @@ class DashVideo(
     }
 
     private fun drawMirror() {
+        val prog = oesProgram ?: return
         val source = config.sourceWidth.toFloat() / config.sourceHeight
         val target = width.toFloat() / height
         val (w, h) = if (source > target) width to (width / source).toInt() else (height * source).toInt() to height
         GLES20.glViewport((width - w) / 2, (height - h) / 2, w, h)
         mirrorTexture?.getTransformMatrix(matrix)
-        quad(oesProgram, oesTexLoc, oesMatLoc, oesPosLoc, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, matrix)
+        quad(prog, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, matrix)
     }
 
     private fun drawPattern(now: Long) {
+        val prog = flatProgram ?: return
         val bitmap = patternBitmap ?: return
         val canvas = patternCanvas ?: return
         canvas.drawColor(Color.rgb(20, 24, 40))
@@ -336,23 +332,23 @@ class DashVideo(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, patternTex)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         // Bitmaps are top-down; GL's texture origin is bottom-left.
-        quad(flatProgram, flatTexLoc, flatMatLoc, flatPosLoc, GLES20.GL_TEXTURE_2D, patternTex, patternFlip)
+        quad(prog, GLES20.GL_TEXTURE_2D, patternTex, patternFlip)
     }
 
     private val quadBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
     }
 
-    private fun quad(program: Int, texLoc: Int, matLoc: Int, posLoc: Int, target: Int, texture: Int, texMatrix: FloatArray) {
-        GLES20.glUseProgram(program)
+    private fun quad(program: GlProgram, target: Int, texture: Int, texMatrix: FloatArray) {
+        GLES20.glUseProgram(program.id)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(target, texture)
-        GLES20.glUniform1i(texLoc, 0)
-        GLES20.glUniformMatrix4fv(matLoc, 1, false, texMatrix, 0)
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 8, quadBuffer)
+        GLES20.glUniform1i(program.texLoc, 0)
+        GLES20.glUniformMatrix4fv(program.matLoc, 1, false, texMatrix, 0)
+        GLES20.glEnableVertexAttribArray(program.posLoc)
+        GLES20.glVertexAttribPointer(program.posLoc, 2, GLES20.GL_FLOAT, false, 8, quadBuffer)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(posLoc)
+        GLES20.glDisableVertexAttribArray(program.posLoc)
     }
 
     private fun initEgl(surface: Surface) {
@@ -407,7 +403,7 @@ class DashVideo(
         return id[0]
     }
 
-    private fun program(vertex: String, fragment: String): Int {
+    private fun program(vertex: String, fragment: String): GlProgram {
         fun shader(type: Int, source: String): Int {
             val s = GLES20.glCreateShader(type)
             GLES20.glShaderSource(s, source)
@@ -421,7 +417,12 @@ class DashVideo(
         GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vertex))
         GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, fragment))
         GLES20.glLinkProgram(p)
-        return p
+        return GlProgram(
+            id = p,
+            texLoc = GLES20.glGetUniformLocation(p, "sTexture"),
+            matLoc = GLES20.glGetUniformLocation(p, "uTexMatrix"),
+            posLoc = GLES20.glGetAttribLocation(p, "aPosition"),
+        )
     }
 
     private companion object {

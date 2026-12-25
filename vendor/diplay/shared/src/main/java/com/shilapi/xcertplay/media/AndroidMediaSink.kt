@@ -239,7 +239,7 @@ class AndroidMediaSink(
      * and hand decoded frames to the screen from a thread of their own.
      */
     private val vendorLowLatencyDecoder: Boolean = false,
-    /** Apply low-latency decoder selection, picture-order output, and operating rate to main-screen mirrors. */
+    /** Set operating rate and frames-at-once decoding on main-screen mirrors (primary dash display). */
     private val mirrorLowLatency: Boolean = false,
     /** Opt-in MTK ACodec low-latency/no-reorder modes, with per-session automatic fallback. */
     private val mtkDecoderTuningEnabled: Boolean = false,
@@ -751,7 +751,7 @@ class AndroidMediaSink(
             statsLabel = statsLabel,
             onExit = ::onVideoDecoderExit,
             pacingDelayNanos = if (type == MAIN_SCREEN_TYPE && statsLabel == null) videoPacingDelayMillis * 1_000_000L else 0L,
-            operatingRate = if (mainMirrorFast && mainVideoFrameRate > 0) mainVideoFrameRate else videoOperatingRate(type, statsLabel, mainVideoFrameRate),
+            operatingRate = videoOperatingRate(type, statsLabel, mainVideoFrameRate, mirrorLowLatency),
             vendorLowLatency = vendorLowLatencyDecoder,
             dedicatedOutputThread = vendorLowLatencyDecoder,
             framesAtOnce = (type == MAIN_SCREEN_TYPE && statsLabel == null && videoPacingDelayMillis > 0) || mainMirrorFast,
@@ -861,8 +861,8 @@ internal class ParkingOutput(width: Int, height: Int) {
  * decoder's median time from queueing a frame to dequeueing its output was 8.5–9 ms lower with it.
  * Mirrors and the cluster stream keep the format they had.
  */
-internal fun videoOperatingRate(type: Int, statsLabel: String?, frameRate: Int): Int =
-    if (type == MAIN_SCREEN_TYPE && statsLabel == null && frameRate > 0) frameRate else 0
+internal fun videoOperatingRate(type: Int, statsLabel: String?, frameRate: Int, mirrorLowLatency: Boolean = false): Int =
+    if (type == MAIN_SCREEN_TYPE && (statsLabel == null || mirrorLowLatency) && frameRate > 0) frameRate else 0
 
 internal data class DecoderAttempt(
     val codecName: String?,

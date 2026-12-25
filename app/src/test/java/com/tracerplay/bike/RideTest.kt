@@ -63,9 +63,9 @@ class RideTest {
     @Test fun powerComingOnWhileLookingForTheWifiRetriesNow() {
         val d = Drive().send(RideEvent.Boot)
         d.send(RideEvent.PowerIn)
-        assertTrue(d.did(RideEffect.RetryWifiNow))
+        assertTrue(d.did(RideEffect.RetryWifiNow(hurry = true)))
         d.clear(); d.send(RideEvent.WifiFound(net), RideEvent.PowerIn)
-        assertFalse("already joined: no retry", d.did(RideEffect.RetryWifiNow))
+        assertFalse("already joined: no retry", d.did(RideEffect.RetryWifiNow(hurry = true)))
     }
 
     @Test fun carPlayIsRetriedWhileTheBikeIsOnAndStopsRetryingWhenItIsOff() {
@@ -364,7 +364,7 @@ class RideTest {
         d.clear()
         d.send(RideEvent.DashEnded("cable out", networkGone = false))
         assertEquals(Phase.Joining, d.phase)
-        assertTrue(d.did(RideEffect.RetryWifiNow))
+        assertTrue(d.did(RideEffect.RetryWifiNow(hurry = true)))
         assertTrue(d.did(RideEffect.SetTimer(TimerId.Grace, Ride.GRACE_MILLIS)))
 
         d.send(RideEvent.Timer(TimerId.Grace))
@@ -384,7 +384,7 @@ class RideTest {
     @Test fun screenOnWhileJoiningRetriesWifiNow() {
         val d = Drive().send(RideEvent.Boot); d.clear()
         d.send(RideEvent.ScreenOn)
-        assertTrue(d.did(RideEffect.RetryWifiNow))
+        assertTrue(d.did(RideEffect.RetryWifiNow(hurry = false)))
     }
 
     @Test fun screenOnWhenOffOrStreamingDoesNothing() {

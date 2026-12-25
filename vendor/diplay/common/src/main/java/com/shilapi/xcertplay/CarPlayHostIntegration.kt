@@ -303,14 +303,6 @@ object CarPlayHostIntegration {
     @JvmStatic
     var headlessHost: Boolean = false
 
-    /**
-     * CarLink: bike. When true, main-screen mirror decoders use the low-latency H.264 decoder,
-     * operating rate, and picture-order output (the mirror is the primary display on the dash).
-     */
-    @Volatile
-    @JvmStatic
-    var mirrorLowLatency: Boolean = false
-
     /** CarLink: bike. One knob report (rotate, nudge, select, back, home) to the running session; false without one. */
     fun sendKnob(state: com.shilapi.xcertplay.airplay.AirPlayKnobState, momentary: Boolean = true): Boolean =
         CarPlayBackgroundSession.snapshot()?.controller?.sendKnob(state, momentary) == true

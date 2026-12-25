@@ -10,8 +10,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.tracerplay.MainActivity
 import com.tracerplay.R
@@ -23,8 +24,11 @@ import com.tracerplay.R
  * broadcasts back, and the screen one is what wakes the screen.
  */
 class RideService : Service() {
+    private val main = Handler(Looper.getMainLooper())
     private var controller: RideController? = null
-    @Volatile private var stopping = false
+    // Main thread only, so stop/start ordering and foreground notifications cannot race.
+    private var stopping = false
+    private var lastStartId = 0
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -45,7 +49,7 @@ class RideService : Service() {
         controller = c
         Bike.controller = c
         startInForeground(RideStatus())
-        c.addListener { status -> startInForeground(status) }
+        c.addListener { status -> main.post { if (!stopping) startInForeground(status) } }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -58,31 +62,39 @@ class RideService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = controller ?: return START_NOT_STICKY
+        lastStartId = startId
         when (intent?.action) {
             ACTION_STOP -> {
                 stopping = true
                 c.post(RideEvent.RiderStop)
+                // Wait for RiderStop to persist on c.handler, then stop on main only if no newer start arrived.
                 c.handler.post {
-                    if (stopping) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                    main.post {
+                        if (stopping && lastStartId == startId) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf(startId)
+                        }
                     }
                 }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
                 stopping = false
+                startInForeground(c.status)
                 c.post(RideEvent.RiderStart)
             }
             // The boot receiver, or Android restarting the service with no intent: the rider's Stop still wins.
-            else -> c.post(RideEvent.Boot)
+            else -> {
+                stopping = false
+                startInForeground(c.status)
+                c.post(RideEvent.Boot)
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         stopping = true
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { unregisterReceiver(receiver) }
         controller?.shutdown()
         if (Bike.controller === controller) Bike.controller = null

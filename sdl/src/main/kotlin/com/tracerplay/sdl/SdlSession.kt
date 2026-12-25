@@ -67,8 +67,6 @@ class SdlSession(
     private val lock = ReentrantLock()
     private val wake = lock.newCondition()
     private val control = ArrayDeque<Frame>()
-    @Volatile private var controlPending = false
-    @Volatile private var writerWaiting = false
     @Volatile private var closing = false
 
     private val deadlines = ConcurrentHashMap<String, Deadline>()
@@ -105,13 +103,13 @@ class SdlSession(
         sendControl(Service.RPC, ControlInfo.START_SERVICE, 0, Bson.encode(mapOf("protocolVersion" to "5.4.1")))
     }
 
+    /** Encoded pictures waiting for the link to the dash. */
+    val videoQueued: Int get() = videoQueue.size()
+
     /**
      * Hands one encoded picture (Annex-B NAL units, SPS/PPS included or not) to the writer. Never
      * blocks; drops the picture when the video service is not open or the queue is behind.
      */
-    /** Encoded pictures waiting for the link to the dash. */
-    val videoQueued: Int get() = videoQueue.size()
-
     fun sendVideo(nalUnits: ByteArray, ptsUs: Long) {
         videoQueue.offer(nalUnits, ptsUs)
         signal()
@@ -308,7 +306,6 @@ class SdlSession(
         val frames = FrameCodec.split(Service.RPC, sessionId, messageIds.incrementAndGet(), payload, mtus[Service.RPC] ?: DEFAULT_MTU)
         lock.withLock {
             control.addAll(frames)
-            controlPending = true
             wake.signalAll()
         }
     }
@@ -317,32 +314,22 @@ class SdlSession(
         val id = if (messageId != 0) messageId else messageIds.incrementAndGet()
         lock.withLock {
             control.addLast(Frame(FrameType.CONTROL, service, info, sessionId, id, data))
-            controlPending = true
             wake.signalAll()
         }
     }
 
-    private fun signal() {
-        if (!writerWaiting) return
-        lock.withLock { wake.signalAll() }
-    }
+    private fun signal() = lock.withLock { wake.signalAll() }
 
     private fun writeLoop() {
         try {
             while (!ended.get()) {
                 tick()
                 val worked = drainControl() or sendOneVideo()
-                if (closing && !controlPending && lock.withLock { control.isEmpty() }) return end("stopped")
+                if (closing && lock.withLock { control.isEmpty() }) return end("stopped")
                 if (worked) continue
                 lock.withLock {
-                    // Store writerWaiting before checking the queue so signal() cannot miss a wakeup.
-                    writerWaiting = true
-                    try {
-                        if (control.isEmpty() && videoQueue.isEmpty() && !closing && !ended.get()) {
-                            wake.await(TICK_MS, TimeUnit.MILLISECONDS)
-                        }
-                    } finally {
-                        writerWaiting = false
+                    if (control.isEmpty() && videoQueue.isEmpty() && !closing && !ended.get()) {
+                        wake.await(TICK_MS, TimeUnit.MILLISECONDS)
                     }
                 }
             }
@@ -354,14 +341,9 @@ class SdlSession(
     }
 
     private fun drainControl(): Boolean {
-        if (!controlPending) return false
         var any = false
         while (true) {
-            val frame = lock.withLock {
-                val next = control.removeFirstOrNull()
-                if (next == null) controlPending = false
-                next
-            } ?: break
+            val frame = lock.withLock { control.removeFirstOrNull() } ?: break
             FrameCodec.writeFrame(frame, bufferedOutput, writeHeader)
             any = true
         }
@@ -407,7 +389,13 @@ class SdlSession(
 
     private fun emit(event: DashEvent) {
         if (ended.get()) return
-        if (event is DashEvent.Button && events.size > MAX_QUEUED_BUTTONS) return // listener is far behind
+        if (events.size > MAX_QUEUED_BUTTONS) {
+            when {
+                event is DashEvent.Button -> return
+                // Drop down edges under backpressure, but still let button-up through so nothing stays held.
+                event is DashEvent.ButtonEdge && event.down -> return
+            }
+        }
         events.add(event)
     }
 

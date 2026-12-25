@@ -30,7 +30,7 @@ Open TracerPlay. The setup screens appear in order, one task per page.
 5. On **Nearby devices** (Android 12 and later), tap **Allow**, then tap **Allow** in the Android dialog. Tap **Next**.
 6. On **Local network** (Android 17 and later), tap **Allow**, then tap **Allow** in the Android dialog. Tap **Next**.
 7. On **Notifications** (Android 13 and later, optional), tap **Allow** to show the ride status notification, or tap **Skip**. Tap **Next**.
-8. On **Location: Allow all the time**, tap **Allow**. Android opens TracerPlay's location permission page. Choose **Allow all the time**, return to TracerPlay, and tap **Next**.
+8. On **Location: Allow all the time**, tap **Allow**. On Android 10, choose **Allow all the time** in the dialog. On Android 11 and later, Android opens TracerPlay's location permission page; choose **Allow all the time** and return to TracerPlay. Tap **Next**.
 9. On **Display over other apps**, tap **Allow**. Android opens the overlay settings list. Select **TracerPlay**, turn on **Allow display over other apps**, return to TracerPlay, and tap **Next**.
 10. On **Battery: Unrestricted**, tap **Allow**. In the Android dialog, tap **Allow** so Android does not pause TracerPlay while it waits for the bike. Tap **Next**.
 11. If your phone shows **Allow auto launch**, tap **Open settings**. This page appears on OnePlus, OPPO, realme, Xiaomi, Redmi, POCO, Huawei, Honor, vivo, and iQOO phones. Open **Battery** (or **Battery usage**), turn on **Allow auto launch** and **Allow background activity**, return to TracerPlay, and tap **Done it**.
