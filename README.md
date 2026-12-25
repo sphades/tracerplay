@@ -80,7 +80,7 @@ To update, install a newer APK over the old one. Your settings stay.
 
 ## Set up
 
-Setup shows one step per page. Each page says what to choose in Android's dialog.
+Setup shows one step per page. Each page says what to choose in Android's dialog. For a full walkthrough, see [docs/setup-guide.md](docs/setup-guide.md) and the recorded walkthrough [docs/setup-guide.mp4](docs/setup-guide.mp4).
 
 1. **Choose your iPhone.** First pair the iPhone with the Android phone in Android's Bluetooth settings. Then pick it from the list.
 2. **Enter the bike's Wi-Fi password.** The dash makes its own Wi-Fi network, named `LB#` followed by numbers. Switch the bike on and open the dash's menu for the smartphone connection (where Garmin Motorize was used). Enter the password shown there.
