@@ -51,6 +51,20 @@ class CodecTest {
         }
     }
 
+    @Test fun writeMessageMatchesSplitAndEncode() {
+        for (size in listOf(0, 1, 99, 100, 101, 5_000, 131_072)) {
+            val data = Random(size + 99).nextBytes(size)
+            val expected = java.io.ByteArrayOutputStream()
+            FrameCodec.split(Service.VIDEO, 3, 21, data, mtu = 112).forEach { expected.write(FrameCodec.encode(it)) }
+
+            val actual = java.io.ByteArrayOutputStream()
+            var chunks = 0
+            FrameCodec.writeMessage(Service.VIDEO, 3, 21, data, mtu = 112, output = actual) { chunks++ }
+            assertContentEquals(expected.toByteArray(), actual.toByteArray(), "size $size")
+            assertEquals(true, chunks >= 1, "size $size")
+        }
+    }
+
     @Test fun consecutiveCountersWrapTo1AndTheLastIsZero() {
         val frames = FrameCodec.split(Service.VIDEO, 1, 1, ByteArray(100 * 600), mtu = 112)
         val infos = frames.filter { it.type == FrameType.CONSECUTIVE }.map { it.info }

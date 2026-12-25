@@ -1,5 +1,7 @@
 package com.tracerplay.sdl
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -29,7 +31,8 @@ data class SdlConfig(
     val fallbackHeight: Int = 360,
     /** How long the dash may take to answer StartService, RegisterAppInterface or GetSystemCapability. */
     val answerTimeoutMs: Long = 5_000,
-    val videoQueueCapacity: Int = 30,
+    /** Bounded to ~0.5 s at 30 fps so brief Wi-Fi stalls recover quickly instead of playing stale video. */
+    val videoQueueCapacity: Int = 15,
 )
 
 /**
@@ -64,6 +67,8 @@ class SdlSession(
     private val lock = ReentrantLock()
     private val wake = lock.newCondition()
     private val control = ArrayDeque<Frame>()
+    @Volatile private var controlPending = false
+    @Volatile private var writerWaiting = false
     @Volatile private var closing = false
 
     private val deadlines = ConcurrentHashMap<String, Deadline>()
@@ -78,17 +83,24 @@ class SdlSession(
 
     // Reader thread only.
     private val reassembler = FrameCodec.Reassembler()
+    private val readHeader = ByteArray(FrameCodec.HEADER_SIZE)
+    private val bufferedInput: InputStream = if (input is BufferedInputStream) input else BufferedInputStream(input, 8192)
     private var hmiFull = false
     private var buttonsSubscribed = false
     private var dashVideoSize: Pair<Int, Int>? = null
     private var displaySize: Pair<Int, Int>? = null
 
+    // Writer thread only.
+    private val writeHeader = ByteArray(FrameCodec.HEADER_SIZE + 8)
+    // Coalesces header + payload so tcpNoDelay sockets send one packet per frame instead of two.
+    private val bufferedOutput: OutputStream = if (output is BufferedOutputStream) output else BufferedOutputStream(output, 65_536)
+
     /** Starts the three threads and opens the RPC service. Call once. */
     fun start() {
         check(started.compareAndSet(false, true)) { "already started" }
         thread("sdl-event") { eventLoop() }
-        thread("sdl-writer") { writeLoop() }
-        thread("sdl-reader") { readLoop() }
+        thread("sdl-writer", priority = Thread.NORM_PRIORITY + 2) { writeLoop() }
+        thread("sdl-reader", priority = Thread.NORM_PRIORITY + 2) { readLoop() }
         arm("StartService RPC", "no StartServiceACK for the RPC service")
         sendControl(Service.RPC, ControlInfo.START_SERVICE, 0, Bson.encode(mapOf("protocolVersion" to "5.4.1")))
     }
@@ -128,7 +140,7 @@ class SdlSession(
     private fun readLoop() {
         try {
             while (!ended.get()) {
-                val frame = FrameCodec.read(input) ?: return end("the dash closed the connection")
+                val frame = FrameCodec.read(bufferedInput, readHeader) ?: return end("the dash closed the connection")
                 handle(frame)
             }
         } catch (e: ProtocolException) {
@@ -294,24 +306,45 @@ class SdlSession(
         pending[corr] = onResponse
         val payload = RpcCodec.encode(Rpc(RpcType.REQUEST, functionId, corr, params))
         val frames = FrameCodec.split(Service.RPC, sessionId, messageIds.incrementAndGet(), payload, mtus[Service.RPC] ?: DEFAULT_MTU)
-        lock.withLock { control.addAll(frames); wake.signalAll() }
+        lock.withLock {
+            control.addAll(frames)
+            controlPending = true
+            wake.signalAll()
+        }
     }
 
     private fun sendControl(service: Int, info: Int, messageId: Int, data: ByteArray = ByteArray(0)) {
         val id = if (messageId != 0) messageId else messageIds.incrementAndGet()
-        lock.withLock { control.addLast(Frame(FrameType.CONTROL, service, info, sessionId, id, data)); wake.signalAll() }
+        lock.withLock {
+            control.addLast(Frame(FrameType.CONTROL, service, info, sessionId, id, data))
+            controlPending = true
+            wake.signalAll()
+        }
     }
 
-    private fun signal() = lock.withLock { wake.signalAll() }
+    private fun signal() {
+        if (!writerWaiting) return
+        lock.withLock { wake.signalAll() }
+    }
 
     private fun writeLoop() {
         try {
             while (!ended.get()) {
                 tick()
                 val worked = drainControl() or sendOneVideo()
-                if (closing && lock.withLock { control.isEmpty() }) return end("stopped")
+                if (closing && !controlPending && lock.withLock { control.isEmpty() }) return end("stopped")
                 if (worked) continue
-                lock.withLock { if (control.isEmpty() && videoQueue.isEmpty() && !ended.get()) wake.await(TICK_MS, TimeUnit.MILLISECONDS) }
+                lock.withLock {
+                    // Store writerWaiting before checking the queue so signal() cannot miss a wakeup.
+                    writerWaiting = true
+                    try {
+                        if (control.isEmpty() && videoQueue.isEmpty() && !closing && !ended.get()) {
+                            wake.await(TICK_MS, TimeUnit.MILLISECONDS)
+                        }
+                    } finally {
+                        writerWaiting = false
+                    }
+                }
             }
         } catch (e: IOException) {
             end("write failed: ${e.message ?: e.javaClass.simpleName}")
@@ -321,25 +354,35 @@ class SdlSession(
     }
 
     private fun drainControl(): Boolean {
+        if (!controlPending) return false
         var any = false
         while (true) {
-            val frame = lock.withLock { control.removeFirstOrNull() } ?: break
-            output.write(FrameCodec.encode(frame))
+            val frame = lock.withLock {
+                val next = control.removeFirstOrNull()
+                if (next == null) controlPending = false
+                next
+            } ?: break
+            FrameCodec.writeFrame(frame, bufferedOutput, writeHeader)
             any = true
         }
-        if (any) output.flush()
+        if (any) bufferedOutput.flush()
         return any
     }
 
     private fun sendOneVideo(): Boolean {
         val unit = videoQueue.poll() ?: return false
         if (videoPhase != VideoPhase.ON) return true
-        val frames = FrameCodec.split(Service.VIDEO, sessionId, messageIds.incrementAndGet(), unit.data, mtus[Service.VIDEO] ?: DEFAULT_MTU)
-        for (frame in frames) {
-            drainControl() // control and RPC frames overtake the rest of a big video message
-            output.write(FrameCodec.encode(frame))
-        }
-        output.flush()
+        FrameCodec.writeMessage(
+            Service.VIDEO,
+            sessionId,
+            messageIds.incrementAndGet(),
+            unit.data,
+            mtus[Service.VIDEO] ?: DEFAULT_MTU,
+            bufferedOutput,
+            writeHeader,
+            betweenChunks = { drainControl() }, // control and RPC frames overtake the rest of a big video message
+        )
+        bufferedOutput.flush()
         return true
     }
 
@@ -376,6 +419,7 @@ class SdlSession(
 
     /** Ends the session if any answer is overdue. Called by the writer and the event thread. */
     private fun tick() {
+        if (deadlines.isEmpty()) return
         val now = System.nanoTime()
         for ((key, d) in deadlines) if (now - d.atNanos > 0 && deadlines.remove(key, d)) end(if (key == "stop") d.reason else "timed out: ${d.reason}")
     }
@@ -387,12 +431,13 @@ class SdlSession(
         videoQueue.close()
         videoPhase = VideoPhase.OFF
         events.add(DashEvent.Ended(reason))
-        signal()
+        lock.withLock { wake.signalAll() }
         runCatching { input.close() }
         runCatching { output.close() }
     }
 
-    private fun thread(name: String, body: () -> Unit) = Thread(body, name).apply { isDaemon = true; start() }
+    private fun thread(name: String, priority: Int = Thread.NORM_PRIORITY, body: () -> Unit) =
+        Thread(body, name).apply { isDaemon = true; this.priority = priority; start() }
 
     private fun serviceName(service: Int) = when (service) {
         Service.RPC -> "RPC"; Service.VIDEO -> "video"; Service.PCM -> "audio"; else -> "service $service"

@@ -51,6 +51,8 @@ object CarPlay {
         // Audio stays on the iPhone (the rider's helmet headset pairs with it): CarPlay is told
         // this "car" has no audio output, so the iPhone never routes sound to the 7T.
         AirPlayPersistence.saveCarBluetoothAudio(context, true)
+        AirPlayPersistence.saveLowLatencyDecoder(context, true)
+        CarPlayHostIntegration.mirrorLowLatency = true
         DashScreen.apply()
         AirPlayPersistence.saveWirelessEnabled(context, true)
         AirPlayPersistence.saveWirelessHotspotMode(context, WirelessHotspotMode.WIFI_P2P)

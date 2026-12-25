@@ -17,9 +17,11 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -81,7 +83,17 @@ class DashVideo(
     private var patternTex = 0
     private var oesProgram = 0
     private var flatProgram = 0
+    private var oesTexLoc = 0
+    private var oesMatLoc = 0
+    private var oesPosLoc = 0
+    private var flatTexLoc = 0
+    private var flatMatLoc = 0
+    private var flatPosLoc = 0
     private var patternBitmap: Bitmap? = null
+    private var patternCanvas: Canvas? = null
+    private val patternPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val patternBars = intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA, Color.RED, Color.BLUE)
+    private val patternFlip = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
     private var lastDrawMs = 0L
     private var lastFrameMs = 0L
     private var lastKeyMs = 0L
@@ -118,6 +130,8 @@ class DashVideo(
     // ---- GL thread ----
 
     private fun init() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+        enc.post { runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) } }
         val encoder = openEncoder()
         val surface = encoder.createInputSurface()
         codec = encoder
@@ -125,10 +139,16 @@ class DashVideo(
 
         initEgl(surface)
         oesProgram = program(VERTEX, FRAGMENT_OES)
+        oesTexLoc = GLES20.glGetUniformLocation(oesProgram, "sTexture")
+        oesMatLoc = GLES20.glGetUniformLocation(oesProgram, "uTexMatrix")
+        oesPosLoc = GLES20.glGetAttribLocation(oesProgram, "aPosition")
         flatProgram = program(VERTEX, FRAGMENT_FLAT)
+        flatTexLoc = GLES20.glGetUniformLocation(flatProgram, "sTexture")
+        flatMatLoc = GLES20.glGetUniformLocation(flatProgram, "uTexMatrix")
+        flatPosLoc = GLES20.glGetAttribLocation(flatProgram, "aPosition")
         oesTex = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         patternTex = newTexture(GLES20.GL_TEXTURE_2D)
-        patternBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        patternBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { patternCanvas = Canvas(it) }
 
         val texture = SurfaceTexture(oesTex).apply {
             setDefaultBufferSize(config.sourceWidth, config.sourceHeight)
@@ -149,27 +169,53 @@ class DashVideo(
      * at configure, so each refusal drops one setting (and logs it) rather than losing the video.
      */
     private fun openEncoder(): MediaCodec {
+        data class Attempt(val profile: Boolean, val cbr: Boolean, val lowLatency: Boolean, val vendorKey: Boolean)
         var lastError: Exception? = null
-        for ((profile, cbr) in listOf(true to true, false to true, false to false)) {
+        val iFrameSeconds = (config.keyframeEveryMs / 1000L).toInt().coerceAtLeast(1)
+        val attempts = listOf(
+            Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = true),
+            Attempt(profile = true, cbr = true, lowLatency = true, vendorKey = false),
+            Attempt(profile = true, cbr = true, lowLatency = false, vendorKey = false),
+            Attempt(profile = false, cbr = true, lowLatency = false, vendorKey = false),
+            Attempt(profile = false, cbr = false, lowLatency = false, vendorKey = false),
+        )
+        for (attempt in attempts) {
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val codecName = runCatching { codec.name }.getOrNull().orEmpty()
+            val qcom = codecName.startsWith("c2.qti.") || codecName.startsWith("OMX.qcom.")
+            if (attempt.vendorKey && !qcom) {
+                runCatching { codec.release() }
+                continue
+            }
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, config.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, config.maxFps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                if (cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                if (profile) {
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameSeconds)
+                if (attempt.cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                if (attempt.profile) {
                     setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                     setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
                 }
+                if (attempt.lowLatency) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, config.maxFps)
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    }
+                    if (attempt.vendorKey && qcom) {
+                        setInteger("vendor.qti-ext-enc-low-latency.enable", 1)
+                    }
+                }
             }
-            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             try {
                 codec.setCallback(callback, enc)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                Log.i(TAG, "dash video: encoder configured (baseline=$profile, cbr=$cbr)")
+                Log.i(TAG, "dash video: encoder configured ($codecName, $attempt)")
                 return codec
             } catch (e: Exception) {
-                Log.w(TAG, "dash video: encoder refused baseline=$profile cbr=$cbr: $e")
+                Log.w(TAG, "dash video: encoder refused $codecName $attempt: $e")
                 lastError = e
                 runCatching { codec.release() }
             }
@@ -184,14 +230,20 @@ class DashVideo(
                 val buf = c.getOutputBuffer(index)
                 if (buf != null && info.size > 0 && !stopped) {
                     buf.position(info.offset).limit(info.offset + info.size)
-                    val bytes = ByteArray(info.size).also { buf.get(it) }
+                    val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                    val isKey = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                    val cfg = config0
                     when {
-                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 -> config0 = bytes
-                        info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 && config0 != null -> {
+                        isConfig -> config0 = ByteArray(info.size).also { buf.get(it) }
+                        isKey && cfg != null -> {
+                            val out = ByteArray(cfg.size + info.size)
+                            System.arraycopy(cfg, 0, out, 0, cfg.size)
+                            buf.get(out, cfg.size, info.size)
                             framesOut.incrementAndGet()
-                            sink(config0!! + bytes, info.presentationTimeUs)
+                            sink(out, info.presentationTimeUs)
                         }
                         else -> {
+                            val bytes = ByteArray(info.size).also { buf.get(it) }
                             framesOut.incrementAndGet()
                             sink(bytes, info.presentationTimeUs)
                         }
@@ -225,8 +277,9 @@ class DashVideo(
 
     private fun scheduleDraw(delayMs: Long) {
         if (drawQueued) return
+        if (delayMs <= 0) { draw(); return }
         drawQueued = true
-        gl.postDelayed({ drawQueued = false; draw() }, delayMs.coerceAtLeast(0))
+        gl.postDelayed({ drawQueued = false; draw() }, delayMs)
     }
 
     private fun draw() {
@@ -257,53 +310,49 @@ class DashVideo(
         val (w, h) = if (source > target) width to (width / source).toInt() else (height * source).toInt() to height
         GLES20.glViewport((width - w) / 2, (height - h) / 2, w, h)
         mirrorTexture?.getTransformMatrix(matrix)
-        quad(oesProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, matrix)
+        quad(oesProgram, oesTexLoc, oesMatLoc, oesPosLoc, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex, matrix)
     }
 
     private fun drawPattern(now: Long) {
         val bitmap = patternBitmap ?: return
-        val canvas = Canvas(bitmap)
+        val canvas = patternCanvas ?: return
         canvas.drawColor(Color.rgb(20, 24, 40))
-        val bars = intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA, Color.RED, Color.BLUE)
-        val barWidth = width / bars.size.toFloat()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        bars.forEachIndexed { i, color ->
-            paint.color = color
-            canvas.drawRect(i * barWidth, height * 0.62f, (i + 1) * barWidth, height * 0.8f, paint)
+        val barWidth = width / patternBars.size.toFloat()
+        patternBars.forEachIndexed { i, color ->
+            patternPaint.color = color
+            canvas.drawRect(i * barWidth, height * 0.62f, (i + 1) * barWidth, height * 0.8f, patternPaint)
         }
-        paint.color = Color.WHITE
-        paint.textSize = height / 8f
-        paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("Waiting for CarPlay", width / 2f, height * 0.38f, paint)
-        paint.textSize = height / 14f
-        canvas.drawText("${(now / 1000) % 1000} s", width / 2f, height * 0.52f, paint)
+        patternPaint.color = Color.WHITE
+        patternPaint.textSize = height / 8f
+        patternPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("Waiting for CarPlay", width / 2f, height * 0.38f, patternPaint)
+        patternPaint.textSize = height / 14f
+        canvas.drawText("${(now / 1000) % 1000} s", width / 2f, height * 0.52f, patternPaint)
         // A square sweeping across keeps the picture changing, so the dash can see the stream is alive.
         val x = (now / 8 % (width - 40)).toFloat()
-        paint.color = Color.rgb(255, 140, 0)
-        canvas.drawRect(x, height * 0.88f, x + 40, height * 0.88f + 24, paint)
+        patternPaint.color = Color.rgb(255, 140, 0)
+        canvas.drawRect(x, height * 0.88f, x + 40, height * 0.88f + 24, patternPaint)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, patternTex)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         // Bitmaps are top-down; GL's texture origin is bottom-left.
-        val flip = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
-        quad(flatProgram, GLES20.GL_TEXTURE_2D, patternTex, flip)
+        quad(flatProgram, flatTexLoc, flatMatLoc, flatPosLoc, GLES20.GL_TEXTURE_2D, patternTex, patternFlip)
     }
 
     private val quadBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
     }
 
-    private fun quad(program: Int, target: Int, texture: Int, texMatrix: FloatArray) {
+    private fun quad(program: Int, texLoc: Int, matLoc: Int, posLoc: Int, target: Int, texture: Int, texMatrix: FloatArray) {
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(target, texture)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "sTexture"), 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
-        val pos = GLES20.glGetAttribLocation(program, "aPosition")
-        GLES20.glEnableVertexAttribArray(pos)
-        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 8, quadBuffer)
+        GLES20.glUniform1i(texLoc, 0)
+        GLES20.glUniformMatrix4fv(matLoc, 1, false, texMatrix, 0)
+        GLES20.glEnableVertexAttribArray(posLoc)
+        GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 8, quadBuffer)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(pos)
+        GLES20.glDisableVertexAttribArray(posLoc)
     }
 
     private fun initEgl(surface: Surface) {
