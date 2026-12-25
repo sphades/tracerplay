@@ -181,7 +181,7 @@ class RideController(
 
     private companion object {
         /** A CarPlay start with no picture after this long is stuck: stop it and start again. */
-        private const val CARPLAY_STUCK_MILLIS = 45_000L
+        private const val CARPLAY_STUCK_MILLIS = 30_000L
         const val TAG = "Ride"
         const val WAKE_PULSE_MILLIS = 3_000L
     }

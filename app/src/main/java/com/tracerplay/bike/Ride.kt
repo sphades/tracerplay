@@ -130,7 +130,7 @@ data class Transition(val state: RideState, val effects: List<RideEffect>)
 object Ride {
     const val GRACE_MILLIS = 20_000L
     const val REDIAL_MILLIS = 3_000L
-    const val CARPLAY_RETRY_MILLIS = 30_000L
+    const val CARPLAY_RETRY_MILLIS = 10_000L
     const val STOP_TIMEOUT_MILLIS = 10_000L
 
     fun initial(autoStart: Boolean, riderStopped: Boolean) = RideState(autoStart = autoStart, riderStopped = riderStopped)
