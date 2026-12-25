@@ -103,6 +103,8 @@ class SessionTest {
             c.getOutputStream().write("press OK SHORT\n".toByteArray())
             assertEquals("ok", c.getInputStream().bufferedReader().readLine())
         }
+        assertEquals(DashEvent.ButtonEdge("OK", down = true), seen.expect<DashEvent.ButtonEdge>())
+        assertEquals(DashEvent.ButtonEdge("OK", down = false), seen.expect<DashEvent.ButtonEdge>())
         assertEquals(DashEvent.Button("OK", "SHORT"), seen.expect<DashEvent.Button>())
 
         session.stop()

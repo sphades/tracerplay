@@ -29,6 +29,8 @@ class VideoQueue(private val capacity: Int = 30) {
     /** Whether something is waiting. */
     fun isEmpty(): Boolean = synchronized(lock) { units.isEmpty() }
 
+    fun size(): Int = synchronized(lock) { units.size }
+
     fun offer(data: ByteArray, ptsUs: Long) {
         val nals = nalTypes(data)
         synchronized(lock) {

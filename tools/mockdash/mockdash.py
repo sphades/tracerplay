@@ -176,6 +176,7 @@ class Session:
         self.video_bytes = 0
         self.video_frames = 0
         self.video_file = None
+        self.frames_file = None  # arrival time and size of each video message, for latency
         self.rpc_counts = {}
         self.registered = False
         global CURRENT
@@ -286,6 +287,7 @@ class Session:
                 if ack["videoProtocol"] != "RAW":
                     log("NOTE: app asked for video protocol %s; accepting it" % ack["videoProtocol"])
                 self.video_file = open(os.path.join(OUT, "video.h264"), "wb")
+                self.frames_file = open(os.path.join(OUT, "frames.tsv"), "w")
                 self.video_proto = ack["videoProtocol"]
             else:
                 ack = {"mtu": I64(ARGS.mtu)}
@@ -311,6 +313,8 @@ class Session:
             if self.video_file:
                 self.video_file.write(data)
                 self.video_file.flush()
+                self.frames_file.write("%.4f\t%d\n" % (time.monotonic(), len(data)))
+                self.frames_file.flush()
                 if self.video_frames % 60 == 0:
                     log("video: %d messages, %d bytes so far" % (self.video_frames, self.video_bytes))
             return
@@ -342,12 +346,17 @@ class Session:
         elif name == "UnregisterAppInterface":
             self.registered = False
 
-    def press(self, name, mode="SHORT"):
-        """One joystick press the way a dash sends it: button down, button up, then the press."""
+    def press(self, name, mode="SHORT", hold_ms=0):
+        """One joystick press the way a dash sends it: button down, button up after [hold_ms] (a finger
+        stays on a short press for a moment), then the press. Each press goes to presses.tsv."""
         base = {"buttonName": name, "customButtonID": 0}
+        with open(os.path.join(OUT, "presses.tsv"), "a") as f:
+            f.write("%.4f\t%s\t%s\t%d\n" % (time.monotonic(), name, mode, hold_ms))
         self.notify("OnButtonEvent", dict(base, buttonEventMode="BUTTONDOWN"))
         if mode == "LONG":
             time.sleep(1.2)
+        elif hold_ms:
+            time.sleep(hold_ms / 1000.0)
         self.notify("OnButtonEvent", dict(base, buttonEventMode="BUTTONUP"))
         self.notify("OnButtonPress", dict(base, buttonPressMode=mode))
 
@@ -373,7 +382,7 @@ CURRENT = None
 
 def control(port):
     """Joystick control on 127.0.0.1:<port>, one command per line:
-    `press NAME [SHORT|LONG]`, `storm COUNT GAP_SECONDS [NAME ...]` (presses cycled through the names),
+    `press NAME [SHORT|LONG] [HOLD_MS]`, `storm COUNT GAP_SECONDS [NAME ...]` (presses cycled through the names),
     `hmi LEVEL` (OnHMIStatus), or `drop` (close the dash connection)."""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -399,7 +408,7 @@ def serve_control(conn):
                 continue
             try:
                 if parts[0] == "press":
-                    s.press(parts[1], parts[2] if len(parts) > 2 else "SHORT")
+                    s.press(parts[1], parts[2] if len(parts) > 2 else "SHORT", int(parts[3]) if len(parts) > 3 else 0)
                 elif parts[0] == "hmi":
                     # The rider leaves or reopens the app on the dash: `hmi NONE|BACKGROUND|LIMITED|FULL`.
                     log("dash: HMI %s (control port)" % parts[1])

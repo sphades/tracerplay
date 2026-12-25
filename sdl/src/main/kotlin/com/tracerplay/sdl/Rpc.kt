@@ -13,6 +13,7 @@ object FunctionId {
     const val GET_SYSTEM_CAPABILITY = 48
     const val ON_HMI_STATUS = 32768
     const val ON_APP_INTERFACE_UNREGISTERED = 32769
+    const val ON_BUTTON_EVENT = 32770
     const val ON_BUTTON_PRESS = 32771
 }
 

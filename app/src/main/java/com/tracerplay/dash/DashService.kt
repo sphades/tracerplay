@@ -163,7 +163,7 @@ class DashService : Service() {
         Log.i(TAG, "dash event: $event")
         val sdl = session ?: return
         when (event) {
-            is DashEvent.Registered -> publish(DashState.Registered(cable = usb != null))
+            is DashEvent.Registered -> { Knob.reset(); publish(DashState.Registered(cable = usb != null)) }
             is DashEvent.HmiLevel -> if (event.isFull) sdl.show(PAGE_APP_ON_TOP)
             is DashEvent.VideoStart -> {
                 video?.stop()
@@ -172,7 +172,8 @@ class DashService : Service() {
                 publish(DashState.Streaming(event.width, event.height))
             }
             is DashEvent.VideoStop -> { video?.stop(); video = null; publish(DashState.Registered(cable = usb != null)) }
-            is DashEvent.Button -> Knob.dispatch(event.name, event.mode) { Log.i(TAG, it) }
+            is DashEvent.ButtonEdge -> Knob.edge(event.name, event.down) { Log.i(TAG, "$it (video queue ${sdl.videoQueued})") }
+            is DashEvent.Button -> Knob.dispatch(event.name, event.mode) { Log.i(TAG, "$it (video queue ${sdl.videoQueued})") }
             is DashEvent.Ended -> finish(event.reason)
         }
     }

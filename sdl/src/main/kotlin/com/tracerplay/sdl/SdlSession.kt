@@ -97,6 +97,9 @@ class SdlSession(
      * Hands one encoded picture (Annex-B NAL units, SPS/PPS included or not) to the writer. Never
      * blocks; drops the picture when the video service is not open or the queue is behind.
      */
+    /** Encoded pictures waiting for the link to the dash. */
+    val videoQueued: Int get() = videoQueue.size()
+
     fun sendVideo(nalUnits: ByteArray, ptsUs: Long) {
         videoQueue.offer(nalUnits, ptsUs)
         signal()
@@ -201,6 +204,13 @@ class SdlSession(
                     hmiFull = level == "FULL"
                     emit(DashEvent.HmiLevel(level, rpc.params["videoStreamingState"] as? String))
                     if (hmiFull) onFull() else endVideo("the dash left FULL ($level)")
+                }
+                FunctionId.ON_BUTTON_EVENT -> {
+                    val name = rpc.params["buttonName"] as? String ?: return
+                    when (rpc.params["buttonEventMode"]) {
+                        "BUTTONDOWN" -> emit(DashEvent.ButtonEdge(name, down = true))
+                        "BUTTONUP" -> emit(DashEvent.ButtonEdge(name, down = false))
+                    }
                 }
                 FunctionId.ON_BUTTON_PRESS -> {
                     val name = rpc.params["buttonName"] as? String ?: return

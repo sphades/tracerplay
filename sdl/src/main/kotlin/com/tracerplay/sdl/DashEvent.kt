@@ -16,6 +16,9 @@ sealed interface DashEvent {
     /** The video service is closed; sendVideo drops frames until the next VideoStart. */
     data object VideoStop : DashEvent
 
+    /** OnButtonEvent: [name] went down or up. Dashes that send it send OnButtonPress after the up. */
+    data class ButtonEdge(val name: String, val down: Boolean) : DashEvent
+
     /** OnButtonPress: [mode] is SHORT or LONG. */
     data class Button(val name: String, val mode: String) : DashEvent
 
