@@ -25,7 +25,7 @@ android {
         versionName = version
         versionCode = version.split('.').map { it.toIntOrNull() ?: 0 }.let { (it + listOf(0, 0, 0)).take(3) }
             .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     authAssets?.let { dir ->
