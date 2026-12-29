@@ -232,6 +232,12 @@ DIPLAY_AUTH_ASSETS_DIR=/path/to/assets ./gradlew :app:assembleDebug
 
 Read DiPlay's README about where its identity comes from and the limits of distributing it.
 
+### Pull requests
+
+CI runs the unit tests, lint, the debug and release builds, and a launch test on Android 10 and Android 16 emulators (`.github/workflows/ci.yml`). Only new lint problems fail. The problems that were already there are listed in `app/lint-baseline.xml`.
+
+Claude also posts an advisory review (`.github/workflows/review.yml`). It reviews branches in this repository automatically. For a pull request from a fork, a maintainer starts it with `gh workflow run review.yml -f pr=<number>`. To enable it, set the `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` repository secret.
+
 ### Releases
 
 `.github/workflows/release.yml` builds, signs and publishes a release when a tag such as `v2.1.0` is pushed:

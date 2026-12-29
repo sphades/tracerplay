@@ -1,0 +1,84 @@
+# Claude reads a pull request's diff and posts one comment. Advisory: it never blocks a merge.
+#
+# A branch in this repository is reviewed when its pull request opens and on every push. A fork's
+# pull request gets no secrets, so a maintainer starts its review by hand:
+#   gh workflow run review.yml -f pr=<number>          (or Actions > Review > Run workflow)
+#
+# Do not switch this to pull_request_target to automate forks. GitHub blocks it on public
+# repositories by default, and the diff is hostile input to a job that holds a credential.
+#
+# Repository secret, one of:
+#   CLAUDE_CODE_OAUTH_TOKEN   from `claude setup-token` (uses a Claude subscription)
+#   ANTHROPIC_API_KEY         billed per use
+name: Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: number
+permissions: {}
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: review-${{ github.event.pull_request.number || inputs.pr }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    defaults:
+      run:
+        shell: bash # pipefail: a failed review must fail the job, not get posted
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      REPO: ${{ github.repository }}
+      HAS_CREDENTIAL: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - if: env.HAS_CREDENTIAL != 'true'
+        run: echo "::warning::No review. Set the CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret."
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.358
+      # Needs no credential. Stops the review if a new version or an edit lets the diff read other files.
+      - name: Check the review sandbox
+        run: bash tools/ci/review-sandbox-check.sh
+      - name: Fetch the description and diff
+        if: env.HAS_CREDENTIAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head() { gh pr view "$PR" -R "$REPO" --json headRefOid --jq .headRefOid; }
+          sha=$(head)
+          gh pr view "$PR" -R "$REPO" --json title,body,author --jq '"Title: \(.title)\nAuthor: \(.author.login)\n\n\(.body)"' > "$RUNNER_TEMP/description"
+          gh pr diff "$PR" -R "$REPO" > "$RUNNER_TEMP/diff"
+          [ "$(head)" = "$sha" ] || { echo "::error::The pull request changed while it was being read. Run again."; exit 1; }
+          echo "HEAD_SHA=$sha" >> "$GITHUB_ENV"
+      # This step gets the Claude credential and no GitHub token.
+      - name: Review
+        if: env.HAS_CREDENTIAL == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+        run: |
+          bash tools/ci/review.sh "$RUNNER_TEMP/description" "$RUNNER_TEMP/diff" | tee "$RUNNER_TEMP/review.md"
+          [ -s "$RUNNER_TEMP/review.md" ]
+      - name: Comment
+        if: env.HAS_CREDENTIAL == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "**Claude review** of ${HEAD_SHA:0:7} (automated, advisory)"; echo; cat "$RUNNER_TEMP/review.md"; } |
+            gh pr comment "$PR" -R "$REPO" --body-file -
