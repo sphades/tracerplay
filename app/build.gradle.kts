@@ -73,7 +73,11 @@ android {
             )
         }
     }
-    lint { disable += "PackagedPrivateKey" }
+    lint {
+        disable += "PackagedPrivateKey"
+        // Problems that predate the lint check in CI. New ones fail the build; fix these and delete entries.
+        baseline = file("lint-baseline.xml")
+    }
 }
 
 dependencies {
