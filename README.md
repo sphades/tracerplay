@@ -8,7 +8,18 @@ Once set up, you do not touch the Android phone. Switch the bike on and CarPlay 
 
 ## Demo
 
-[![TracerPlay demo](https://img.youtube.com/vi/ClPo0Ol0NtQ/hqdefault.jpg)](https://youtube.com/shorts/ClPo0Ol0NtQ)
+<table>
+  <tr>
+    <td align="center"><a href="docs/promo.mp4"><img src="docs/assets/promo-cover.jpg" height="360" alt="TracerPlay promo video"></a></td>
+    <td align="center"><a href="https://youtube.com/shorts/ClPo0Ol0NtQ"><img src="https://img.youtube.com/vi/ClPo0Ol0NtQ/hqdefault.jpg" height="360" alt="TracerPlay demo filmed on the bike"></a></td>
+  </tr>
+  <tr>
+    <td align="center">Promo video (35 seconds, mostly animated)</td>
+    <td align="center">Demo filmed on the bike (YouTube)</td>
+  </tr>
+</table>
+
+Map data in the promo video © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Product names and logos shown belong to their owners.
 
 ## Screenshots
 
