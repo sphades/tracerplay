@@ -8,7 +8,9 @@ pkg=com.tracerplay.next
 
 adb install -r "$apk"
 adb logcat -b crash -c
-adb shell am start -W -n "$pkg/com.tracerplay.MainActivity"
+started=$(adb shell am start -W -n "$pkg/com.tracerplay.MainActivity")
+echo "$started"
+grep -q "Status: ok" <<<"$started" || { echo "FAIL: $pkg did not finish launching"; exit 1; }
 sleep 10
 
 crashes=$(adb logcat -b crash -d)
