@@ -149,7 +149,9 @@ class SessionTest {
         val seen = Seen()
         SdlSession(client.getInputStream(), client.getOutputStream(), listener = seen::on).start()
         server.accept().close()
-        assertTrue("closed" in seen.expect<DashEvent.Ended>().reason)
+        // The reader or the writer may notice first, and the OS may report a reset instead of an end of stream.
+        val reason = seen.expect<DashEvent.Ended>().reason
+        assertTrue(listOf("closed", "connection lost", "write failed").any { it in reason }, reason)
     }
 
     @Test fun slowListenerDoesNotStopTheSessionFromEnding() {

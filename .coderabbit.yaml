@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews pull requests. It is advisory and never blocks a merge.
+# Free on public repositories. Under 10 stars a review may need a "@coderabbitai review" comment.
+reviews:
+  poem: false
+  path_filters:
+    - "!app/lint-baseline.xml"
+  path_instructions:
+    - path: "**"
+      instructions: >-
+        Report problems this change introduces that you can tie to a concrete failure: crashes, wrong
+        behaviour, threading and lifecycle bugs, security issues, and secrets or key files being
+        committed. CI already runs the tests, lint and builds, so skip style comments.
+    - path: "{app,vendor}/**"
+      instructions: >-
+        This is an Android app with minSdk 29 that puts CarPlay on a motorcycle dash. Flag any API
+        newer than 29 that is called without a version check.
+    - path: ".github/**"
+      instructions: >-
+        Flag changes that widen what code from a pull request can reach, such as secrets,
+        write permissions, pull_request_target or self-hosted runners.
