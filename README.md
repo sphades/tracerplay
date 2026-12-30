@@ -234,7 +234,7 @@ Read DiPlay's README about where its identity comes from and the limits of distr
 
 ### Pull requests
 
-CI runs the unit tests, lint, the debug and release builds, and a launch test on Android 10 and Android 16 emulators (`.github/workflows/ci.yml`). Only new lint problems fail. The problems that were already there are listed in `app/lint-baseline.xml`.
+CI runs the unit tests, lint, the debug and release builds, and a launch test on Android 10 and Android 16 emulators (`.github/workflows/ci.yml`). Lint covers the app and the CarPlay engine in `vendor/diplay/`, and only new errors fail it, not warnings. The problems that were already there are listed in `app/lint-baseline.xml`.
 
 [CodeRabbit](https://www.coderabbit.ai/oss) also posts an advisory review, configured in `.coderabbit.yaml`. Its GitHub app must be installed on the repository. If a pull request gets no review, comment `@coderabbitai review` on it.
 

@@ -75,7 +75,9 @@ android {
     }
     lint {
         disable += "PackagedPrivateKey"
-        // Problems that predate the lint check in CI. New ones fail the build; fix these and delete entries.
+        // Lint the library modules too, against this app's minSdk.
+        checkDependencies = true
+        // Problems that predate the lint check in CI. New errors fail the build, new warnings do not.
         baseline = file("lint-baseline.xml")
     }
 }
